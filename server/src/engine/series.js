@@ -835,6 +835,11 @@ export async function publishEpisodeToYoutube(id, { privacy = null } = {}) {
   const settings = getSettings();
   const account = youtubeAccount(series.project_id);
   if (!account) throw new Error('Нет YouTube-аккаунта: подключите канал в разделе «Аккаунты»');
+  // запоминаем канал сериала: длинные часы просмотра идут в монетизацию
+  // именно этого канала, а не «в общий котёл проекта»
+  if (series.account_id !== account.id) {
+    db.prepare('UPDATE series SET account_id = ?, updated_at = ? WHERE id = ?').run(account.id, nowIso(), series.id);
+  }
 
   const abs = path.join(MEDIA_DIR, path.basename(ep.video_path));
   if (!fs.existsSync(abs)) throw new Error('Файл серии не найден на диске');

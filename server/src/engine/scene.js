@@ -140,6 +140,14 @@ export const PALETTES = [
   { a: '#6366F1', b: '#101034', ink: '#EEF2FF', accent: '#A5B4FC', glow: '#818CF8' },
   { a: '#7C3AED', b: '#14082A', ink: '#FFFFFF', accent: '#DDD6FE', glow: '#A78BFA' },
   { a: '#9333EA', b: '#1A0B2E', ink: '#FAF5FF', accent: '#E9D5FF', glow: '#C026D3' },
+  // дальше — палитры для разных каналов портфеля: лента из 50 каналов должна
+  // различаться с первого кадра, а не быть одним и тем же фиолетовым
+  { a: '#14B8A6', b: '#04211F', ink: '#ECFEFF', accent: '#5EEAD4', glow: '#0D9488' },
+  { a: '#F59E0B', b: '#2A1603', ink: '#FFFBEB', accent: '#FCD34D', glow: '#D97706' },
+  { a: '#E11D48', b: '#2A0410', ink: '#FFF1F2', accent: '#FDA4AF', glow: '#BE123C' },
+  { a: '#10B981', b: '#04231A', ink: '#ECFDF5', accent: '#6EE7B7', glow: '#059669' },
+  { a: '#0EA5E9', b: '#041F2E', ink: '#F0F9FF', accent: '#7DD3FC', glow: '#0284C7' },
+  { a: '#A3A3A3', b: '#111111', ink: '#FAFAFA', accent: '#D4D4D4', glow: '#737373' },
 ];
 
 export function hash(str) {

@@ -723,3 +723,63 @@ JSON вида `{ "weights": { "hook": 0.31, … }, "lift": { "hook": 1.4, … },
 Миграция идемпотентна: `ensureColumns()` добавляет поля к существующей базе, значения
 по умолчанию не перезаписывают уже настроенные. В `ensureColumns()` на таблицу приходится
 ровно один ключ — дубль молча затирал бы остальные поля, поэтому это проверяет smoke-тест.
+
+
+## Каналы, оригинальность и конкуренты (v25)
+
+```sql
+-- профиль канала: голос и стиль — часть канала, а не глобальная настройка
+ALTER TABLE accounts ADD COLUMN voice TEXT;                    -- ru-dariya | ru-RU-DmitryNeural | NULL
+ALTER TABLE accounts ADD COLUMN style TEXT DEFAULT '{}';       -- {preset, palette, pace, rate, pitch, caption}
+ALTER TABLE accounts ADD COLUMN goal_subscribers INTEGER DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN goal_views_month INTEGER DEFAULT 0;
+ALTER TABLE accounts ADD COLUMN ypp_tier TEXT DEFAULT '';      -- '' | fan | ads (факт, отмеченный владельцем)
+ALTER TABLE accounts ADD COLUMN ypp_since TEXT;
+ALTER TABLE accounts ADD COLUMN strikes INTEGER DEFAULT 0;
+
+-- оригинальность сценария относительно прошлых роликов канала
+ALTER TABLE episodes ADD COLUMN originality REAL DEFAULT 0;    -- 0..100, меньше — оригинальнее
+ALTER TABLE episodes ADD COLUMN originality_meta TEXT DEFAULT '{}';
+
+-- длинные видео: часы просмотра нужно относить к конкретному каналу
+ALTER TABLE series ADD COLUMN account_id TEXT;
+
+-- идея принадлежит каналу: у 50 каналов одной ниши не должно быть общей темы
+ALTER TABLE ideas ADD COLUMN account_id TEXT;
+
+-- дневная история канала: рост, «когда до порога», сравнение месяца к месяцу
+CREATE TABLE channel_daily (
+  account_id TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  day TEXT NOT NULL,
+  followers INTEGER DEFAULT 0,
+  views INTEGER DEFAULT 0,
+  posts INTEGER DEFAULT 0,
+  revenue_cents INTEGER DEFAULT 0,
+  created_at TEXT NOT NULL,
+  PRIMARY KEY (account_id, day)
+);
+
+-- конкуренты и их снимки (рост за 7/30 дней считается по разнице снимков)
+CREATE TABLE competitors (
+  id TEXT PRIMARY KEY, platform TEXT DEFAULT 'youtube', handle TEXT DEFAULT '',
+  name TEXT DEFAULT '', niche TEXT DEFAULT '', external_id TEXT,
+  followers INTEGER DEFAULT 0, avg_views INTEGER DEFAULT 0, posts_week REAL DEFAULT 0,
+  last_video_at TEXT, top_videos TEXT DEFAULT '[]', notes TEXT DEFAULT '',
+  analysis TEXT DEFAULT '{}', project_id TEXT, account_id TEXT,
+  last_checked_at TEXT, created_at TEXT NOT NULL, updated_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX ix_competitors_handle ON competitors(platform, handle);
+
+CREATE TABLE competitor_snapshots (
+  id TEXT PRIMARY KEY, competitor_id TEXT NOT NULL REFERENCES competitors(id) ON DELETE CASCADE,
+  day TEXT NOT NULL, followers INTEGER DEFAULT 0, views INTEGER DEFAULT 0,
+  posts INTEGER DEFAULT 0, avg_views INTEGER DEFAULT 0, meta TEXT DEFAULT '{}',
+  created_at TEXT NOT NULL
+);
+CREATE UNIQUE INDEX ix_competitor_snapshot_day ON competitor_snapshots(competitor_id, day);
+```
+
+`channel_daily` пишется идемпотентно (одна строка на канал в день) из
+планировщика (`snapshotChannels()` в тике) и по запросу `POST /api/channels/snapshot`.
+Миграции аддитивные: существующая база обновляется при старте (`ensureColumns`),
+старые ролики сохраняют прежний вид (палитра по id эпизода, если стиль канала не задан).

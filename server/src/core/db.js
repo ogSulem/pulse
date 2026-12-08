@@ -440,6 +440,62 @@ CREATE TABLE IF NOT EXISTS movie_clips (
   updated_at      TEXT NOT NULL
 );
 CREATE UNIQUE INDEX IF NOT EXISTS ix_movie_clips_no ON movie_clips(source_id, idx);
+
+-- ── Пульт каналов: история и конкуренты ────────────────────────────────────
+-- Одна строка на канал в день: подписчики, просмотры, публикации, деньги.
+-- Без истории нельзя ответить на главный вопрос владельца 50 каналов —
+-- «какой канал растёт, а какой стоит», и нельзя показать прогресс к порогам
+-- монетизации (у YouTube они считаются за 90 дней и за 365 дней).
+CREATE TABLE IF NOT EXISTS channel_daily (
+  account_id      TEXT NOT NULL REFERENCES accounts(id) ON DELETE CASCADE,
+  day             TEXT NOT NULL,
+  followers       INTEGER DEFAULT 0,
+  views           INTEGER DEFAULT 0,
+  posts           INTEGER DEFAULT 0,
+  revenue_cents   INTEGER DEFAULT 0,
+  created_at      TEXT NOT NULL,
+  PRIMARY KEY (account_id, day)
+);
+CREATE INDEX IF NOT EXISTS ix_channel_daily_day ON channel_daily(day);
+
+-- Конкуренты: то, что раньше приходилось держать в заметках. Снимок раз в день
+-- даёт динамику (растёт/стоит), анализ ИИ — «что у них работает и чего нет у нас».
+CREATE TABLE IF NOT EXISTS competitors (
+  id              TEXT PRIMARY KEY,
+  platform        TEXT DEFAULT 'youtube',
+  handle          TEXT DEFAULT '',
+  name            TEXT DEFAULT '',
+  niche           TEXT DEFAULT '',
+  external_id     TEXT,
+  followers       INTEGER DEFAULT 0,
+  avg_views       INTEGER DEFAULT 0,
+  posts_week      REAL DEFAULT 0,
+  last_video_at   TEXT,
+  top_videos      TEXT DEFAULT '[]',
+  notes           TEXT DEFAULT '',
+  analysis        TEXT DEFAULT '{}',
+  project_id      TEXT,
+  account_id      TEXT,
+  last_checked_at TEXT,
+  created_at      TEXT NOT NULL,
+  updated_at      TEXT NOT NULL
+);
+CREATE INDEX IF NOT EXISTS ix_competitors_project ON competitors(project_id);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_competitors_handle ON competitors(platform, handle);
+
+CREATE TABLE IF NOT EXISTS competitor_snapshots (
+  id              TEXT PRIMARY KEY,
+  competitor_id   TEXT NOT NULL REFERENCES competitors(id) ON DELETE CASCADE,
+  day             TEXT NOT NULL,
+  followers       INTEGER DEFAULT 0,
+  views           INTEGER DEFAULT 0,
+  posts           INTEGER DEFAULT 0,
+  avg_views       INTEGER DEFAULT 0,
+  meta            TEXT DEFAULT '{}',
+  created_at      TEXT NOT NULL
+);
+CREATE UNIQUE INDEX IF NOT EXISTS ix_competitor_snapshot_day ON competitor_snapshots(competitor_id, day);
+
 CREATE INDEX IF NOT EXISTS ix_movie_clips_status ON movie_clips(status, updated_at);
 CREATE INDEX IF NOT EXISTS ix_movie_clips_source ON movie_clips(source_id, idx);
 `;
@@ -448,6 +504,10 @@ CREATE INDEX IF NOT EXISTS ix_movie_clips_source ON movie_clips(source_id, idx);
 function ensureColumns() {
   const want = {
     episodes: {
+      // оригинальность: насколько текст отличается от недавних роликов канала
+      // (0 = уникально, 100 = почти копия своего же прошлого ролика)
+      originality: 'REAL DEFAULT 0',
+      originality_meta: "TEXT DEFAULT '{}'",
       video_path: 'TEXT',
       video_bytes: 'INTEGER DEFAULT 0',
       render_ms: 'INTEGER DEFAULT 0',
@@ -493,6 +553,17 @@ function ensureColumns() {
       language: "TEXT DEFAULT 'ru'",
       // визуальный стиль канала (для сериалов и обложек): палитра + look
       visual_style: "TEXT DEFAULT ''",
+      // голос канала: id бесплатного нейроголоса Edge (ru-RU-DmitryNeural …)
+      voice: 'TEXT',
+      // стиль: палитра, темп, тип концовки — применяется рендером и креативом
+      style: "TEXT DEFAULT '{}'",
+      // цели канала: к чему идём и когда это считается выполненным
+      goal_subscribers: 'INTEGER DEFAULT 0',
+      goal_views_month: 'INTEGER DEFAULT 0',
+      // факты о монетизации, которые знает только владелец (или API)
+      ypp_tier: "TEXT DEFAULT ''",
+      ypp_since: 'TEXT',
+      strikes: 'INTEGER DEFAULT 0',
     },
     publications: {
       cover_path: 'TEXT',
@@ -521,6 +592,9 @@ function ensureColumns() {
     series: {
       // сериал переиспользует проект-бренд, но может жить и без него
       project_id: 'TEXT',
+      // канал, на который выходит сериал: без него длинные часы просмотра
+      // нельзя отнести к конкретному каналу в портфеле из 50 штук
+      account_id: 'TEXT',
       season_plan: "TEXT NOT NULL DEFAULT '{}'",
       playlist_id: 'TEXT',
       show_id: 'TEXT',
@@ -545,6 +619,11 @@ function ensureColumns() {
     conversions: {
       external_id: 'TEXT',
       publish_id: 'TEXT',
+    },
+    ideas: {
+      // тема принадлежит каналу, а не только бренду: у 50 каналов одной ниши
+      // библиотека идей не должна быть общим котлом
+      account_id: 'TEXT',
     },
   };
   for (const [table, cols] of Object.entries(want)) {
@@ -630,6 +709,11 @@ export const settingsDefaults = {
   clip_max_sec: '45',
   clip_style: 'blur',             // blur — полный кадр + размытые поля, fill — обрезка по центру
   clip_hook_sec: '4',             // сколько секунд держим крупный заголовок в начале
+
+  // ── каналы: оригинальность и пороги монетизации ──────────────────────────
+  originality_warn: '0.5',        // сходство текста с прежними роликами канала, с которого предупреждаем
+  originality_block: '0.72',      // ...и с которого ролик уходит на ручную проверку
+  ypp_rules_date: '2027-02-01',   // с этой даты новые заявки в YPP считаются по двойным порогам
   cost_tts_1000: '20',            // озвучка длинной серии, ₽ за 1000 знаков (ElevenLabs ~$0.22/1000)
   cost_render_min: '6',           // рендер 16:9, ₽ за минуту готового видео
   conv_rate: '1.6',               // % кликов, которые становятся покупкой

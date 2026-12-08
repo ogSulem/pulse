@@ -23,6 +23,8 @@ import { scoreViral, saveViral, recalibrate } from './viral.js';
 import { studio, promotionDecision, enrichPackage } from './creative.js';
 import { effectiveCosts } from './costs.js';
 import { markAi } from './aimeta.js';
+import { renderProfile } from './channels.js';
+import { evaluateEpisode } from './originality.js';
 import * as aiContent from './ai.js';
 import fs from 'node:fs';
 import path from 'node:path';
@@ -73,7 +75,13 @@ export function createEpisode({ projectId, ideaId = null, scriptId = null, produ
     const scoped = channel?.topic
       ? { ...project, niche: channel.topic, description: `${project.description || ''} ${channel.topic}`.trim() }
       : project;
-    const [generated] = generateIdeas(scoped, { count: 1, product });
+    // исключаем то, что канал уже выпускал: одинаковые заголовки — признак
+    // шаблонной массовки, за которую снимают монетизацию
+    const recentTitles = db.prepare(`
+      SELECT title FROM episodes WHERE (account_id = ? OR project_id = ?)
+      ORDER BY created_at DESC LIMIT 40
+    `).all(accountId || '', projectId).map((r) => r.title);
+    const [generated] = generateIdeas(scoped, { count: 1, product, exclude: recentTitles });
     resolvedTitle = generated.title;
     format = generated.format;
   }
@@ -142,6 +150,9 @@ registerHandler('episode.prepare', async ({ episodeId }) => {
       if (aiOn()) {
         const persona = accountPersonaFor(episode.account_id);
         const enriched = await enrichPackage(pack.best, {
+          // «не повторяй»: модель видит последние хуки этого канала и не
+          // переписывает один и тот же ролик другими словами
+          avoid: recentHooks({ accountId: episode.account_id, projectId: episode.project_id }),
           project,
           idea: idea || { title: episode.title, format: episode.format },
           product: chosenProduct,
@@ -227,7 +238,25 @@ registerHandler('episode.prepare', async ({ episodeId }) => {
     attempts: episode.attempts + 1,
     error: null,
   });
-  log({ level: 'info', actor: 'engine', action: 'episode.script', entityType: 'episode', entityId: episodeId, message: `Сценарий готов: ${scenes.length} сцен, риск ${risk}/100`, meta: { risk } });
+  // оригинальность считаем сразу после сценария: если текст повторяет прошлый
+  // ролик, это видно до рендера, а не после жалобы площадки
+  let originality = null;
+  try {
+    originality = evaluateEpisode(episodeId);
+    if (originality && originality.level !== 'ok') {
+      log({
+        level: originality.level === 'high' ? 'warn' : 'info',
+        actor: 'originality', action: 'episode.similar', entityType: 'episode', entityId: episodeId,
+        message: originality.level === 'high'
+          ? `Сценарий похож на «${originality.best?.title || 'прошлый ролик'}» (${Math.round(originality.score * 100)}%) — правьте угол до публикации`
+          : `Заметное сходство с прошлым роликом (${Math.round(originality.score * 100)}%)`,
+        meta: { score: originality.score, against: originality.best },
+      });
+    }
+  } catch (err) {
+    log({ level: 'warn', actor: 'originality', action: 'episode.check_failed', entityType: 'episode', entityId: episodeId, message: String(err.message || err).slice(0, 160) });
+  }
+  log({ level: 'info', actor: 'engine', action: 'episode.script', entityType: 'episode', entityId: episodeId, message: `Сценарий готов: ${scenes.length} сцен, риск ${risk}/100`, meta: { risk, originality: originality?.score ?? null } });
 
   if (Number(settings.risk_threshold) <= risk) {
     log({ level: 'warn', actor: 'engine', action: 'episode.risk', entityType: 'episode', entityId: episodeId, message: `Риск ${risk}/100 — эпизод уйдёт на ручную проверку`, meta: { risk } });
@@ -247,7 +276,11 @@ registerHandler('episode.render', async ({ episodeId, step }, job) => {
   try {
     if (step === 'voice') {
       const text = [scenes[0]?.text, ...scenes.slice(1).map((s) => s.text)].filter(Boolean).join(' ');
-      const audio = await providers.tts.synthesize({ text, voiceId: process.env.TTS_VOICE_ID || null });
+      // Голос — из профиля канала. У 50 каналов не может быть одного голоса:
+      // зритель узнаёт канал по звуку не меньше, чем по картинке.
+      const channelVoice = renderProfile(episode.account_id);
+      const voiceId = channelVoice.voiceId || process.env.TTS_VOICE_ID || null;
+      const audio = await providers.tts.synthesize({ text, voiceId, rate: channelVoice.rate || 0, pitch: channelVoice.pitch || 0 });
       // Реальная озвучка (live-режим) сохраняется рядом с видео и подмешивается в рендер.
       if (audio?.audioBuffer) {
         fs.mkdirSync(MEDIA_DIR, { recursive: true });
@@ -256,8 +289,8 @@ registerHandler('episode.render', async ({ episodeId, step }, job) => {
       touchEpisode(episodeId, { stage: 'voice', status: 'generating', progress: STAGE_PROGRESS.voice });
       markAi(episodeId, 'voice', {
         provider: audio.provider || 'tts',
-        model: audio.voice || process.env.TTS_VOICE_ID || 'голос по умолчанию',
-        note: `${audio.durationSec} с${audio.parts ? `, ${audio.parts} секций` : ''}`,
+        model: audio.voice || voiceId || 'голос по умолчанию',
+        note: `${audio.durationSec} с${audio.parts ? `, ${audio.parts} секций` : ''}${channelVoice.voiceId ? ` · голос канала, темп ${channelVoice.rate > 0 ? '+' : ''}${channelVoice.rate}%` : ' · голос по умолчанию'}`,
         demo: audio.provider === 'demo',
       });
       log({ level: 'info', actor: 'provider.tts', action: 'episode.voice', entityType: 'episode', entityId: episodeId, message: `Озвучка готова: ${audio.durationSec} с, провайдер ${audio.provider}`, meta: audio });
@@ -334,12 +367,16 @@ registerHandler('episode.render', async ({ episodeId, step }, job) => {
       try {
         const audioCandidates = ['mp3', 'wav', 'm4a'].map((ext) => path.join(MEDIA_DIR, `${String(episodeId).replace(/[^a-z0-9_]/gi, '')}.${ext}`));
         const audioPath = audioCandidates.find((p) => fs.existsSync(p)) || null;
+        // палитра — от канала, а не от id ролика: стиль канала должен
+        // повторяться из выпуска в выпуск, иначе лента выглядит случайной
+        const channelStyle = renderProfile(account?.id || episode.account_id);
         video = await renderEpisode({
           episode: { ...episode, title: episode.title },
           project,
           scenes,
           handle,
           audioPath,
+          paletteIndex: channelStyle.palette,
         });
         markAi(episodeId, 'render', {
           provider: 'ffmpeg',
@@ -823,6 +860,27 @@ function buildCaption({ episode, project, product, platform, variant, hashtags }
     caption: `${firstLine} ${pick(['Проверяем короткую версию — суть в двух строках.', 'Короткий заход: только главное.', 'Альтернативный вариант без лишних слов.'])}`,
     hashtags: hashtagsFor(project || {}, platform, { tags: hashtags }, 6),
   }, platform, product);
+}
+
+/** Последние заголовки и хуки канала — «не повторяй» для языковой модели. */
+function recentHooks({ accountId = null, projectId = null, limit = 8 } = {}) {
+  const where = [];
+  const args = [];
+  if (accountId) { where.push('account_id = ?'); args.push(accountId); }
+  else if (projectId) { where.push('project_id = ?'); args.push(projectId); }
+  args.push(limit);
+  const rows = db.prepare(`
+    SELECT title, scenes FROM episodes
+     WHERE ${where.length ? where.join(' AND ') : '1 = 1'}
+     ORDER BY created_at DESC LIMIT ?
+  `).all(...args);
+  const out = [];
+  for (const row of rows) {
+    const first = parseJson(row.scenes, [])?.[0]?.text || '';
+    const item = [row.title, first].filter(Boolean).join(' — ').slice(0, 120);
+    if (item) out.push(item);
+  }
+  return out;
 }
 
 /**

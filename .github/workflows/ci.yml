@@ -23,7 +23,7 @@ jobs:
       - name: "Сборка панели"
         run: npm run build
 
-      - name: "Smoke: 93 проверки (рендер, деньги, сериалы, деплой, ИИ)"
+      - name: "Smoke: 101 проверка (рендер, деньги, сериалы, каналы, конкуренты, деплой, ИИ)"
         run: npm run smoke
         env:
           PULSE_MODE: demo

@@ -14,6 +14,7 @@ import './engine/movie.js'; // нарезка из фильмов: обрабо�
 import { collectAnalytics, sweepDueEpisodes, recoverEpisodeStates } from './engine/pipeline.js';
 import { recoverSourceStates } from './engine/movie.js';
 import { refreshSeriesMetrics, sweepDueSeriesEpisodes, seriesAutopilot } from './engine/series.js';
+import { snapshotChannels } from './engine/monetize.js';
 import { enqueue } from './core/queue.js';
 import { recordClick, simulateTraffic } from './engine/money.js';
 import { MEDIA_DIR } from './engine/render.js';
@@ -211,6 +212,9 @@ async function tick() {
       }
       // сериалы считаются отдельно: у них свои метрики и своя ставка RPM
       await refreshSeriesMetrics().catch((err) => log({ level: 'warn', actor: 'series', action: 'metrics.failed', message: String(err.message || err) }));
+      // дневной снимок каналов: без своей истории не видно, какой из 50 каналов
+      // растёт, и не посчитать «когда дотянем до порога монетизации»
+      try { snapshotChannels(); } catch (err) { log({ level: 'warn', actor: 'channels', action: 'snapshot.failed', message: String(err.message || err) }); }
     }
     if (Date.now() - Number(globalThis.__lastCleanup || 0) > 600000) {
       globalThis.__lastCleanup = Date.now();

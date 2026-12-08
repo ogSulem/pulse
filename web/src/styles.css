@@ -1310,3 +1310,86 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
 .clip-reason { font-size: 10px; color: var(--muted); line-height: 1.45; border-top: 1px dashed var(--line); padding-top: 6px; }
 .clip-error { font-size: 10.5px; color: #fda4af; line-height: 1.45; }
 .clip-actions { display: flex; align-items: center; gap: 6px; margin-top: 4px; flex-wrap: wrap; }
+
+/* ── Пульт каналов ─────────────────────────────────────────────────────────
+   Сетка карточек как в YouTube Studio: на широком экране 3–4 колонки, на
+   телефоне одна карточка в ряд — цифры и прогресс должны читаться, а не
+   сжиматься в две колонки по 160 px. */
+.desk-toolbar { display: flex; gap: 10px; align-items: center; justify-content: space-between; flex-wrap: wrap; }
+.desk-summary { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-top: 10px;
+  font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums; }
+.desk-summary em { font-style: normal; opacity: .75; }
+.desk-summary .warn-text { color: var(--amber); }
+.desk-grid { display: grid; grid-template-columns: repeat(auto-fill, minmax(300px, 1fr)); gap: 12px; }
+
+.channel-card { display: flex; flex-direction: column; gap: 10px; text-align: left; width: 100%;
+  padding: 14px; border-radius: 16px; border: 1px solid var(--line); background: var(--surface-2);
+  color: var(--text); cursor: pointer; font: inherit;
+  transition: transform .18s ease, border-color .18s ease, box-shadow .18s ease; }
+.channel-card:hover { transform: translateY(-2px); border-color: rgba(167, 139, 250, .28);
+  box-shadow: 0 22px 46px -30px rgba(124, 58, 237, .65); }
+.channel-card-top { display: flex; align-items: center; gap: 10px; }
+.channel-avatar { width: 34px; height: 34px; border-radius: 12px; display: grid; place-items: center;
+  color: #fff; flex: 0 0 auto; box-shadow: inset 0 1px 0 rgba(255, 255, 255, .22); }
+.channel-id { min-width: 0; flex: 1; }
+.channel-name { font-size: 13px; font-weight: 650; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-topic { font-size: 11px; color: var(--muted); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.channel-metrics { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 8px; }
+.channel-metrics > div { display: flex; flex-direction: column; gap: 2px; min-width: 0; }
+.metric-label { font-size: 10px; text-transform: uppercase; letter-spacing: .04em; color: var(--muted); }
+.metric-value { font-size: 15px; font-weight: 650; font-variant-numeric: tabular-nums; }
+.metric-value small { font-size: 10.5px; font-weight: 600; color: var(--muted); }
+.channel-metrics small.up { color: var(--green); }
+.channel-metrics small.down { color: var(--red); }
+.channel-money { display: flex; flex-direction: column; gap: 6px; }
+.channel-money-foot { font-size: 10.5px; }
+.channel-foot { display: flex; flex-direction: column; gap: 6px; border-top: 1px dashed var(--line); padding-top: 8px; }
+.channel-action { display: inline-flex; align-items: center; gap: 5px; font-size: 11.5px; color: var(--violet-3); }
+.channel-chips { display: flex; flex-wrap: wrap; gap: 5px; }
+.mini-chip { font-size: 10px; font-weight: 600; padding: 2px 7px; border-radius: 7px; color: var(--text-2);
+  background: rgba(255, 255, 255, .06); border: 1px solid var(--line); }
+.mini-chip.style { color: #fff; border-color: transparent; }
+
+.dossier-kpis { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+.dossier-kpis > div { display: flex; flex-direction: column; gap: 2px; padding: 10px 12px; border-radius: 12px;
+  background: var(--surface-2); border: 1px solid var(--line); }
+.dossier-kpis strong { font-size: 16px; font-variant-numeric: tabular-nums; }
+.small-text { font-size: 11.5px; line-height: 1.5; }
+.section-title { display: flex; align-items: center; justify-content: space-between; gap: 10px; margin-bottom: 6px; }
+.section-title h3 { font-size: 13px; font-weight: 650; }
+.clean-list { display: flex; flex-direction: column; gap: 5px; margin: 0; padding: 0; list-style: none;
+  font-size: 12px; line-height: 1.5; color: var(--text-2); }
+.clean-list li { position: relative; padding-left: 12px; }
+.clean-list li::before { content: '·'; position: absolute; left: 2px; color: var(--violet-3); }
+.palette-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.palette-dot { width: 30px; height: 30px; border-radius: 10px; border: 2px solid transparent; cursor: pointer;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .2); }
+.palette-dot.active { border-color: #fff; box-shadow: 0 0 0 2px rgba(139, 92, 246, .65); }
+.ladder-row { display: flex; flex-direction: column; gap: 5px; font-size: 12px; }
+.ladder-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; }
+.pub-row { font-size: 12px; gap: 10px; }
+.pub-title { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+/* ── Конкуренты ─────────────────────────────────────────────────────────── */
+.comp-head { display: flex; align-items: center; gap: 10px; flex-wrap: wrap; }
+.comp-metrics { display: flex; gap: 18px; margin-left: auto; flex-wrap: wrap; }
+.comp-metrics > div { display: flex; flex-direction: column; gap: 1px; }
+.comp-metrics strong { font-size: 15px; font-variant-numeric: tabular-nums; }
+.comp-metrics small.up { color: var(--green); }
+.comp-metrics small.down { color: var(--red); }
+.comp-analysis { display: flex; flex-direction: column; gap: 12px; margin-top: 14px;
+  border-top: 1px dashed var(--line); padding-top: 12px; font-size: 12px; line-height: 1.55; }
+.comp-analysis h4 { font-size: 12px; font-weight: 650; margin-bottom: 4px; color: var(--text); }
+.comp-summary { color: var(--text-2); }
+.practice { padding: 12px 14px; border-radius: 13px; background: var(--surface-2); border: 1px solid var(--line); }
+.practice h4 { font-size: 12.5px; font-weight: 650; margin-bottom: 4px; }
+.practice p { font-size: 11.5px; line-height: 1.55; color: var(--muted); }
+.rule-card { padding: 14px; border-radius: 14px; background: var(--surface-2); border: 1px solid var(--line); }
+.rule-card .clean-list { margin-top: 8px; }
+
+@media (max-width: 760px) {
+  .desk-grid { grid-template-columns: minmax(0, 1fr); }
+  .ladder-grid, .dossier-kpis { grid-template-columns: minmax(0, 1fr); }
+  .comp-metrics { margin-left: 0; gap: 14px; }
+  .channel-metrics { grid-template-columns: repeat(3, minmax(0, 1fr)); }
+}

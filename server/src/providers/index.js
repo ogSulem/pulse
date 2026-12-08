@@ -174,7 +174,7 @@ const ttsCurrent = () => {
 const tts = {
   current: ttsCurrent,
   providers: ttsProviders,
-  async synthesize({ text, voiceId = null, rate = 0 } = {}) {
+  async synthesize({ text, voiceId = null, rate = 0, pitch = 0 } = {}) {
     const provider = ttsCurrent();
     const live = MODE() === 'live' || env.PULSE_TTS === 'on';
     const voice = voiceId || env.TTS_VOICE_ID || null;
@@ -186,7 +186,7 @@ const tts = {
 
     if (provider === 'edge') {
       const edge = await import('./tts/edge.js');
-      const out = await edge.synthesize({ text, voiceId: voice, rate });
+      const out = await edge.synthesize({ text, voiceId: voice, rate, pitch });
       return { ...out, audioUrl: null };
     }
 

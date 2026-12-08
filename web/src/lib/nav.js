@@ -47,8 +47,11 @@ export const SECTIONS = [
     title: 'Каналы и охваты',
     sub: 'Аккаунты, алгоритмы площадок, хуки и удержание',
     tabs: [
+      // Пульт первым: это ежедневный экран «что с каналами», как в YouTube Studio
+      { id: 'desk', label: 'Пульт', icon: 'grid' },
       { id: 'growth', label: 'Рост', icon: 'growth' },
       { id: 'accounts', label: 'Аккаунты', icon: 'at' },
+      { id: 'competitors', label: 'Конкуренты', icon: 'search' },
       { id: 'trust', label: 'Правила', icon: 'shield' },
     ],
   },
@@ -60,6 +63,7 @@ export const SECTIONS = [
     sub: 'Прибыль, аналитика, реклама и продукты — всё, что приносит доход',
     tabs: [
       { id: 'totals', label: 'Итоги', icon: 'target' },
+      { id: 'monetization', label: 'Монетизация', icon: 'shield' },
       { id: 'analytics', label: 'Аналитика', icon: 'chart' },
       { id: 'ads', label: 'Реклама', icon: 'megaphone' },
       { id: 'products', label: 'Продукты', icon: 'package' },
@@ -90,6 +94,10 @@ export const LEGACY = {
   calendar: ['create', 'calendar'],
   series: ['create', 'series'],
   projects: ['create', 'themes'],
+  desk: ['channels', 'desk'],
+  channels: ['channels', 'desk'],
+  competitors: ['channels', 'competitors'],
+  monetization: ['money', 'monetization'],
   growth: ['channels', 'growth'],
   accounts: ['channels', 'accounts'],
   transparency: ['channels', 'trust'],

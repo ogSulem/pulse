@@ -47,6 +47,15 @@ import { status as aiStatus } from '../providers/llm.js';
 import { aiPassport, scriptAuthor, AI_STEPS } from '../engine/aimeta.js';
 import * as publicUrl from '../core/publicurl.js';
 import { checkLink, withUtm } from '../engine/linkcheck.js';
+import {
+  desk as channelsDesk, dossier as channelDossier, updateChannel, channelIdeas,
+  listVoices, styleOptions, voicePreview, accountProfile,
+} from '../engine/channels.js';
+import { monetizationBoard, monetizationMeta, snapshotChannels, channelHistory } from '../engine/monetize.js';
+import {
+  listCompetitors, addCompetitor, updateManual, removeCompetitor, refreshCompetitor,
+  analyzeCompetitor, importIdeas, competitorDigest,
+} from '../engine/competitors.js';
 
 // адрес панели считается в одном месте (core/publicurl.js)
 const { publicBase, publicHint, mediaBase } = publicUrl;
@@ -185,6 +194,11 @@ function accountRow(a) {
   a = {
     ...safe,
     persona: parseJson(a.persona, {}),
+    style: parseJson(a.style, {}),
+    // голос и стиль — часть профиля канала: панель показывает их в списке
+    voice: a.voice || null,
+    goals: { subscribers: num(a.goal_subscribers, 0), views_month: num(a.goal_views_month, 0) },
+    ypp: { tier: a.ypp_tier || '', since: a.ypp_since || null, strikes: num(a.strikes, 0) },
     has_token: Boolean(token),
     token_hint: hint,
     connected: Boolean(token),
@@ -657,9 +671,19 @@ api.get('/episodes/:id', (req, res) => {
 });
 
 api.post('/episodes', (req, res) => {
-  const { projectId, ideaId, scriptId, scheduledAt, autopilot, title } = req.body || {};
+  const { projectId, ideaId, scriptId, scheduledAt, autopilot, title, topic } = req.body || {};
   if (!db.prepare('SELECT 1 x FROM projects WHERE id = ?').get(projectId)) return res.status(404).json({ error: 'project_not_found' });
-  const episode = createEpisode({ projectId, ideaId, scriptId, scheduledAt: scheduledAt || nextSlot(projectId), autopilot: autopilot === false ? 0 : 1, title });
+  // канал можно указать сразу: тогда озвучка, палитра и тема берутся из его
+  // профиля, а не выбираются на этапе публикации
+  const accountId = req.body?.accountId || req.body?.account_id || null;
+  if (accountId && !db.prepare('SELECT 1 x FROM accounts WHERE id = ?').get(accountId)) {
+    return res.status(404).json({ error: 'account_not_found', message: 'Канал не найден' });
+  }
+  const episode = createEpisode({
+    projectId, ideaId, scriptId, accountId,
+    scheduledAt: scheduledAt || nextSlot(projectId),
+    autopilot: autopilot === false ? 0 : 1, title, topic,
+  });
   res.status(201).json(episodeRow(episode));
 });
 
@@ -916,6 +940,160 @@ api.delete('/accounts/:id', (req, res) => {
   db.prepare('DELETE FROM accounts WHERE id = ?').run(req.params.id);
   log({ level: 'warn', actor: 'user', action: 'account.deleted', entityType: 'account', entityId: req.params.id, message: 'Аккаунт удалён' });
   res.json({ ok: true });
+});
+
+// ─── Пульт каналов (YouTube Studio для портфеля) ────────────────────────────
+// Один экран на 50 каналов: цифры, темп, стадия монетизации и следующее
+// действие. Всё считается из своей базы и кэшируется браузером (ETag выше).
+api.get('/channels', (req, res) => {
+  res.json(channelsDesk({
+    projectId: req.query.projectId || req.query.project_id || null,
+    platform: req.query.platform || null,
+    status: req.query.status || null,
+    stage: req.query.stage || null,
+    search: req.query.q || '',
+    sort: req.query.sort || 'views',
+  }));
+});
+
+api.get('/channels/meta', (_req, res) => {
+  res.json({
+    ...listVoices(),
+    styles: styleOptions(),
+    monetization: monetizationMeta(),
+  });
+});
+
+// Предпрослушивание голоса: GET, потому что браузер грузит его в <audio src>.
+// Если сервис недоступен — отдаём JSON с объяснением, а не пустой звук.
+api.get('/channels/voice-preview', async (req, res) => {
+  const out = await voicePreview({ voiceId: req.query.voice, rate: num(req.query.rate, 0) });
+  if (!out.ok) return res.status(503).json({ error: out.reason, message: out.message, voice: out.voice });
+  res.set('Content-Type', 'audio/mpeg');
+  res.set('Cache-Control', 'private, max-age=3600');
+  res.send(out.buffer);
+});
+
+api.post('/channels/snapshot', (_req, res) => res.json(snapshotChannels()));
+
+api.get('/channels/:id', (req, res) => {
+  const data = channelDossier(req.params.id, { days: clamp(num(req.query.days, 30), 7, 180) });
+  if (!data) return res.status(404).json({ error: 'not_found', message: 'Канал не найден' });
+  res.json({ ...data, historyDays: clamp(num(req.query.days, 30), 7, 180), voices: listVoices().voices, styles: styleOptions() });
+});
+
+api.patch('/channels/:id', (req, res) => {
+  try {
+    const profile = updateChannel(req.params.id, req.body || {});
+    res.json({ ...accountRow(db.prepare('SELECT * FROM accounts WHERE id = ?').get(req.params.id)), profile });
+  } catch (err) {
+    res.status(400).json({ error: 'validation', message: String(err.message || err) });
+  }
+});
+
+api.post('/channels/:id/ideas', (req, res) => {
+  try {
+    const out = channelIdeas(req.params.id, { count: clamp(num(req.body?.count, 6), 1, 20), useAi: Boolean(req.body?.useAi) });
+    res.status(201).json(out);
+  } catch (err) {
+    res.status(400).json({ error: 'validation', message: String(err.message || err) });
+  }
+});
+
+api.get('/channels/:id/history', (req, res) => {
+  const exists = db.prepare('SELECT id FROM accounts WHERE id = ?').get(req.params.id);
+  if (!exists) return res.status(404).json({ error: 'not_found' });
+  res.json({ days: clamp(num(req.query.days, 30), 7, 180), points: channelHistory(req.params.id, { days: clamp(num(req.query.days, 30), 7, 180) }) });
+});
+
+// ─── Монетизация ────────────────────────────────────────────────────────────
+api.get('/monetization', (req, res) => {
+  res.json(monetizationBoard({ projectId: req.query.projectId || req.query.project_id || null }));
+});
+
+// ─── Конкуренты ─────────────────────────────────────────────────────────────
+api.get('/competitors', (req, res) => {
+  res.json(req.query.digest === '1' || req.query.digest === 'true'
+    ? competitorDigest({ projectId: req.query.projectId || req.query.project_id || null })
+    : listCompetitors({
+      projectId: req.query.projectId || req.query.project_id || null,
+      accountId: req.query.accountId || req.query.account_id || null,
+    }));
+});
+
+api.post('/competitors', async (req, res) => {
+  const b = req.body || {};
+  try {
+    const out = await addCompetitor({
+      url: b.url || b.handle || '',
+      platform: b.platform || 'youtube',
+      name: b.name || '',
+      niche: b.niche || '',
+      projectId: b.projectId || b.project_id || null,
+      accountId: b.accountId || b.account_id || null,
+      notes: b.notes || '',
+      followers: b.followers,
+      avgViews: b.avgViews || b.avg_views,
+      postsWeek: b.postsWeek || b.posts_week,
+    });
+    res.status(out.exists ? 200 : 201).json({
+      ...out,
+      // ключ API — единственное, что нужно донастроить; говорим об этом сразу
+      api: { configured: Boolean(process.env.YOUTUBE_API_KEY || getSettings().youtube_api_key) },
+    });
+  } catch (err) {
+    res.status(400).json({ error: 'validation', message: String(err.message || err) });
+  }
+});
+
+api.get('/competitors/digest', (req, res) => {
+  res.json(competitorDigest({ projectId: req.query.projectId || req.query.project_id || null }));
+});
+
+api.patch('/competitors/:id', (req, res) => {
+  try {
+    res.json(updateManual(req.params.id, req.body || {}));
+  } catch (err) {
+    res.status(400).json({ error: 'validation', message: String(err.message || err) });
+  }
+});
+
+api.delete('/competitors/:id', (req, res) => res.json(removeCompetitor(req.params.id)));
+
+api.post('/competitors/:id/refresh', async (req, res) => {
+  try {
+    res.json(await refreshCompetitor(req.params.id));
+  } catch (err) {
+    res.status(400).json({ error: 'refresh_failed', message: String(err.message || err) });
+  }
+});
+
+api.post('/competitors/:id/analyze', async (req, res) => {
+  try {
+    res.json(await analyzeCompetitor(req.params.id, { force: Boolean(req.body?.force) }));
+  } catch (err) {
+    res.status(400).json({ error: 'analyze_failed', message: String(err.message || err) });
+  }
+});
+
+api.post('/competitors/:id/ideas', (req, res) => {
+  try {
+    res.status(201).json(importIdeas(req.params.id, { count: clamp(num(req.body?.count, 5), 1, 10) }));
+  } catch (err) {
+    res.status(400).json({ error: 'validation', message: String(err.message || err) });
+  }
+});
+
+// Ключ YouTube API можно вставить в панели: он не секрет пользователя, но
+// хранить его лучше в env. Здесь — для быстрого старта без перезапуска.
+api.post('/competitors/settings', (req, res) => {
+  const key = String(req.body?.apiKey || '').trim();
+  setSettings({ youtube_api_key: key });
+  log({
+    level: 'info', actor: 'user', action: 'competitors.settings', entityType: 'settings',
+    message: key ? 'Ключ YouTube API сохранён в настройках' : 'Ключ YouTube API удалён',
+  });
+  res.json({ ok: true, configured: Boolean(key) });
 });
 
 // ─── Продукты / партнёрские ссылки ──────────────────────────────────────────
