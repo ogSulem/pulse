@@ -342,7 +342,7 @@ export async function backupDatabase({ keep = 7 } = {}) {
  *   • журнал и сырые события чистим по сроку, чтобы панель не копила мусор.
  */
 export function dbMaintenance() {
-  const out = { checkpoint: null, optimized: true, logs: 0, clicks: 0, conversions: 0 };
+  const out = { checkpoint: null, optimized: true, logs: 0, clicks: 0, conversions: 0, daily: 0, snapshots: 0 };
   try {
     const cp = db.pragma('wal_checkpoint(TRUNCATE)');
     out.checkpoint = Array.isArray(cp) ? cp[0] : cp;
@@ -361,6 +361,12 @@ export function dbMaintenance() {
   const cutoff = new Date(Date.now() - eventRetentionDays() * 86400000).toISOString();
   try { out.clicks = db.prepare('DELETE FROM clicks WHERE ts < ?').run(cutoff).changes; } catch {}
   try { out.conversions = db.prepare('DELETE FROM conversions WHERE ts < ?').run(cutoff).changes; } catch {}
+
+  // история каналов и конкурентов: для порогов нужны 365 дней, остальное —
+  // балласт. Держим 400 дней, чтобы график «год к году» оставался полным.
+  const dailyCutoff = new Date(Date.now() - 400 * 86400000).toISOString().slice(0, 10);
+  try { out.daily = db.prepare('DELETE FROM channel_daily WHERE day < ?').run(dailyCutoff).changes; } catch { /* таблицы может не быть на старой базе */ }
+  try { out.snapshots = db.prepare('DELETE FROM competitor_snapshots WHERE day < ?').run(dailyCutoff).changes; } catch {}
   return out;
 }
 

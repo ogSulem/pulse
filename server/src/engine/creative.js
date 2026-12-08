@@ -437,13 +437,13 @@ export async function enrichPackage(pack, ctx = {}) {
   if (!pack) return pack;
   const {
     project = {}, idea = {}, product = null, platform = pack.platform,
-    durationSec = pack.durationSec, promo = 'none', topic = pack.topic, persona = null,
+    durationSec = pack.durationSec, promo = 'none', topic = pack.topic, persona = null, avoid = [],
   } = ctx;
 
   let ai = null;
   try {
     const mod = await import('./ai.js');
-    ai = await mod.shortPack({ project, idea, product, platform, durationSec, promo, topic, persona });
+    ai = await mod.shortPack({ project, idea, product, platform, durationSec, promo, topic, persona, avoid });
   } catch (err) {
     log({ level: 'warn', actor: 'ai', action: 'creative.enrich_failed', message: String(err.message || err) });
     return pack;

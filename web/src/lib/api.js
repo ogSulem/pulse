@@ -287,6 +287,41 @@ export const api = {
   patchCaption: (id, payload) => request(`/episodes/${id}/caption`, { method: 'PATCH', body: payload }),
   publications: (params = {}) => request(`/analytics/publications?${new URLSearchParams(params)}`),
 
+  // ── Пульт каналов и монетизация ────────────────────────────────────────────
+  channels: (params = {}) => request(`/channels?${new URLSearchParams(params)}`),
+  channelsMeta: () => request('/channels/meta'),
+  channel: (id, params = {}) => request(`/channels/${encodeURIComponent(id)}?${new URLSearchParams(params)}`),
+  updateChannel: (id, payload) => request(`/channels/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+  channelIdeas: (id, count = 6) => request(`/channels/${encodeURIComponent(id)}/ideas`, { method: 'POST', body: { count } }),
+  monetization: (params = {}) => request(`/monetization?${new URLSearchParams(params)}`),
+  // Прослушивание голоса: заголовок авторизации не поставить в <audio src>,
+  // поэтому тянем mp3 запросом и играем из blob-ссылки (с отзывом URL).
+  voicePreview: async (voice, rate = 0) => {
+    const token = getToken();
+    const res = await fetch(`/api/channels/voice-preview?voice=${encodeURIComponent(voice)}&rate=${encodeURIComponent(rate)}`, {
+      headers: token ? { Authorization: `Bearer ${token}` } : {},
+      credentials: 'same-origin',
+    });
+    if (!res.ok) {
+      let message = `Озвучка недоступна (${res.status})`;
+      try { message = (await res.json()).message || message; } catch { /* не JSON */ }
+      throw new HttpError(message, res.status);
+    }
+    const url = URL.createObjectURL(await res.blob());
+    return { url, revoke: () => URL.revokeObjectURL(url) };
+  },
+
+  // ── Конкуренты ─────────────────────────────────────────────────────────────
+  competitors: (params = {}) => request(`/competitors?${new URLSearchParams(params)}`),
+  competitorsDigest: (params = {}) => request(`/competitors/digest?${new URLSearchParams(params)}`),
+  addCompetitor: (payload) => request('/competitors', { method: 'POST', body: payload }),
+  updateCompetitor: (id, payload) => request(`/competitors/${encodeURIComponent(id)}`, { method: 'PATCH', body: payload }),
+  deleteCompetitor: (id) => request(`/competitors/${encodeURIComponent(id)}`, { method: 'DELETE' }),
+  refreshCompetitor: (id) => request(`/competitors/${encodeURIComponent(id)}/refresh`, { method: 'POST', body: {} }),
+  analyzeCompetitor: (id, force = false) => request(`/competitors/${encodeURIComponent(id)}/analyze`, { method: 'POST', body: { force } }),
+  competitorIdeas: (id, count = 5) => request(`/competitors/${encodeURIComponent(id)}/ideas`, { method: 'POST', body: { count } }),
+  saveYoutubeKey: (apiKey) => request('/competitors/settings', { method: 'POST', body: { apiKey } }),
+
   logs: (params = {}) => request(`/logs?${new URLSearchParams(params)}`),
   settings: () => request('/settings'),
   updateSettings: (payload) => request('/settings', { method: 'PATCH', body: payload }),

@@ -15,6 +15,9 @@ import Projects from './pages/Projects.jsx';
 import Analytics from './pages/Analytics.jsx';
 import Money from './pages/Money.jsx';
 import Growth from './pages/Growth.jsx';
+import Desk from './pages/Desk.jsx';
+import Competitors from './pages/Competitors.jsx';
+import Monetization from './pages/Monetization.jsx';
 import Accounts from './pages/Accounts.jsx';
 import Transparency from './pages/Transparency.jsx';
 import Products from './pages/Products.jsx';
@@ -36,10 +39,13 @@ const ROUTE_TITLES = {
   'create/clips': ['Нарезка из фильма', 'ИИ находит моменты, вертикальные клипы и график'],
   'create/series': ['Сериалы', 'Длинные истории: библия, сезон, фото-ряд, мид-роллы'],
   'create/themes': ['Темы и идеи', 'Ниша, продукт и генерация идей'],
+  'channels/desk': ['Пульт каналов', 'Все каналы: цифры, голос, стиль и путь к деньгам'],
+  'channels/competitors': ['Конкуренты', 'Разбор ниши: что работает и где свободный угол'],
   'channels/growth': ['Рост и охваты', 'Алгоритмы площадок, хуки, удержание, монетизация'],
   'channels/accounts': ['Аккаунты', 'Подключение, квоты и защита от блокировок'],
   'channels/trust': ['Правила', 'Что автоматизировано, где нужен человек, какие лимиты'],
   'money/totals': ['Деньги', 'Доход, расход, ROI и окупаемость каждого ролика'],
+  'money/monetization': ['Монетизация', 'Пороги YouTube и Instagram и когда канал их пройдёт'],
   'money/analytics': ['Аналитика', 'Просмотры, CTR, подписчики и эффективность тем'],
   'money/ads': ['Реклама и бренды', 'Кампании, маркировка ОРД и спонсорские деньги'],
   'money/products': ['Продукты', 'Ссылки, UTM и шаблоны интеграции'],
@@ -114,10 +120,13 @@ function Shell({ data, refresh, refreshLight, loading }) {
     'create/clips': <Clips />,
     'create/series': <Series />,
     'create/themes': <Projects />,
+    'channels/desk': <Desk />,
+    'channels/competitors': <Competitors />,
     'channels/growth': <Growth />,
     'channels/accounts': <Accounts />,
     'channels/trust': <Transparency />,
     'money/totals': <Money />,
+    'money/monetization': <Monetization />,
     'money/analytics': <Analytics />,
     'money/ads': <Ads />,
     'money/products': <Products />,

@@ -117,7 +117,7 @@ export async function ideas({ project = {}, product = null, count = 6, topic = '
  */
 export async function shortPack({
   project = {}, idea = {}, product = null, platform = 'reels',
-  durationSec = 32, promo = 'none', topic = '', persona = null,
+  durationSec = 32, promo = 'none', topic = '', persona = null, avoid = [],
 } = {}) {
   if (!enabled()) return null;
   const seconds = Math.max(16, Math.min(130, Number(durationSec) || 32));
@@ -131,6 +131,11 @@ export async function shortPack({
     idea?.angle ? `Угол подачи: ${clean(idea.angle, 160)}.` : '',
     project.description ? `О канале: ${clean(project.description, 240)}` : '',
     personaLine(persona) ? `Персона: ${personaLine(persona)}` : '',
+    // анти-повтор: та же тема, но другой ход мысли. Без этого модель выдаёт
+    // прошлый сценарий с переставленными словами — это и есть «массовка».
+    Array.isArray(avoid) && avoid.length
+      ? `Канал уже выпускал (НЕ повторяй эти ходы, формулировки и структуру):\n${avoid.slice(0, 8).map((a) => `- ${clean(a, 120)}`).join('\n')}`
+      : '',
     product && promo !== 'none'
       ? `Продукт: ${clean(product.name, 60)} — ${clean(product.pitch, 140)}. ${promo === 'direct' ? 'В конце — один прямой призыв (без навязчивости).' : 'Упомянуть мягко, один раз.'}`
       : 'Продукт не упоминать.',
@@ -141,7 +146,8 @@ export async function shortPack({
     '- последняя сцена — вывод и естественный призыв (сохранить/посмотреть продолжение);',
     '- никаких гарантий дохода, лечения, «секретных схем», просьб ставить лайк;',
     '- не выдумывай цифры и факты, которых нет во входных данных;',
-    '- теги — 6–8 штук, без решётки, строчными буквами.',
+    '- теги — 6–8 штук, без решётки, строчными буквами;',
+    '- не повторяй заголовки и хуки из списка выше: нужен новый угол, свой пример или деталь.',
     '',
     'Верни JSON: {"title":"…","hook":"…","scenes":[{"text":"…","visual":"что в кадре"}],"caption":"…","hashtags":["…"]}',
   ].filter(Boolean).join('\n');

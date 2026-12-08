@@ -1388,3 +1388,61 @@ curl -s -X POST "http://localhost:8080/api/movies/upload?name=film.mkv" \
 `PATCH` меняет `title` и `projectId`. `DELETE` исходника удаляет файл и черновые
 клипы; если из него уже есть клипы в очереди — отвечает `400` с объяснением.
 Клип в очереди удалить нельзя: сначала ролик в «Очереди».
+
+
+## 11. Пульт каналов, конкуренты и монетизация
+
+Портфель каналов: цифры, голос, стиль и путь к деньгам. Полное описание модели —
+[`docs/CHANNELS.md`](CHANNELS.md).
+
+```bash
+# все каналы одним экраном (sort: views | followers | growth | revenue | money | name)
+curl -b cookies.txt 'localhost:8080/api/channels?sort=views&platform=youtube&q=habit'
+# → { "accounts":[ { "handle":"…", "views30":…, "trend":12, "voice":{…}, "style":{…},
+#        "monetization":{ "stage":"building", "etaDays":42, "etaDate":"…", "progress":[…] },
+#        "health":{…}, "nextAction":{…} } ], "totals":{…}, "byPlatform":[…] }
+
+# справочники для интерфейса: голоса Edge, палитры, пороги площадок
+curl -b cookies.txt localhost:8080/api/channels/meta
+
+# досье канала: профиль, лестница монетизации, история, публикации, идеи, конкуренты
+curl -b cookies.txt 'localhost:8080/api/channels/ac_…?days=30'
+
+# голос, темп и палитра канала
+curl -b cookies.txt -X PATCH localhost:8080/api/channels/ac_… \
+  -H 'content-type: application/json' \
+  -d '{"voice":"ru-dariya","style":{"preset":"teal","pace":"brisk"},"goal_subscribers":5000}'
+# → обновлённый профиль + применённые палитра и темп
+
+# предпрослушивание голоса (mp3; браузер грузит это в <audio>)
+curl -b cookies.txt 'localhost:8080/api/channels/voice-preview?voice=ru-dariya&rate=6' -o voice.mp3
+
+# идеи под конкретный канал (дубли прошлых тем исключаются автоматически)
+curl -b cookies.txt -X POST localhost:8080/api/channels/ac_…/ideas -d '{"count":6}'
+
+# история подписчиков для графика
+curl -b cookies.txt 'localhost:8080/api/channels/ac_…/history?days=30'
+
+# монетизация: пороги 2026/2027 и прогресс каждого канала
+curl -b cookies.txt localhost:8080/api/monetization
+
+# конкуренты
+curl -b cookies.txt -X POST localhost:8080/api/competitors \
+  -H 'content-type: application/json' \
+  -d '{"url":"https://youtube.com/@habitlab","platform":"youtube","accountId":"ac_…"}'
+curl -b cookies.txt -X POST localhost:8080/api/competitors/cmp_…/refresh
+curl -b cookies.txt -X POST localhost:8080/api/competitors/cmp_…/analyze
+curl -b cookies.txt -X POST localhost:8080/api/competitors/cmp_…/ideas -d '{"count":5}'
+curl -b cookies.txt 'localhost:8080/api/competitors?digest=1'
+curl -b cookies.txt -X PATCH localhost:8080/api/competitors/cmp_… \
+  -H 'content-type: application/json' -d '{"followers":210000,"postsWeek":4.5}'
+curl -b cookies.txt -X POST localhost:8080/api/competitors/settings -d '{"apiKey":"AIza…"}'
+```
+
+Ограничения и честность:
+
+* без `YOUTUBE_API_KEY` (или ключа в настройках) цифры конкурентов не
+  подтягиваются — сохраняются ручные, ответ содержит `warning`;
+* Instagram и TikTok публичного API для этого не дают: цифры вводятся вручную;
+* `analyze` без ключа языковой модели возвращает разбор по цифрам (`provider:"heuristic"`);
+* квоты YouTube Data API: 10 000 единиц в сутки, один канал — примерно 3 единицы.

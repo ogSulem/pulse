@@ -32,14 +32,14 @@ const PROJECTS = [
 // Портфель из трёх площадок: у каждого аккаунта своя роль и своя история роста.
 // followers — реальные подписчики на момент старта демо (дальше растут из факта).
 const ACCOUNTS = [
-  { platform: 'reels', handle: 'pulse.studio', display_name: 'Pulse Studio', status: 'healthy', daily_limit: 3, min_gap_min: 110, quality: 92, hue: 268, followers: 24800, project: 'pulse', topic: 'автоматизация контента и короткие видео' },
-  { platform: 'reels', handle: 'momentum.app', display_name: 'Momentum', status: 'healthy', daily_limit: 3, min_gap_min: 95, quality: 84, hue: 250, followers: 18400, project: 'momentum', topic: 'привычки и продуктивность' },
-  { platform: 'reels', handle: 'fitflow.daily', display_name: 'FitFlow Daily', status: 'warmup', daily_limit: 2, min_gap_min: 140, quality: 71, hue: 300, followers: 6100, project: 'fitflow', topic: 'фитнес дома' },
-  { platform: 'tiktok', handle: 'pulse.studio', display_name: 'Pulse', status: 'healthy', daily_limit: 3, min_gap_min: 90, quality: 88, hue: 275, followers: 41200, project: 'pulse', topic: 'закулисье контент-завода' },
-  { platform: 'tiktok', handle: 'momentum.app', display_name: 'Momentum', status: 'cooldown', daily_limit: 2, min_gap_min: 120, quality: 63, hue: 240, followers: 12600, project: 'momentum', topic: 'привычки и дисциплина' },
-  { platform: 'youtube', handle: 'pulse.studio', display_name: 'Pulse Studio', status: 'healthy', daily_limit: 2, min_gap_min: 240, quality: 86, hue: 8, followers: 9800, project: 'pulse', topic: 'зомби-истории и разборы контента' },
-  { platform: 'youtube', handle: 'momentum.shorts', display_name: 'Momentum Shorts', status: 'warmup', daily_limit: 1, min_gap_min: 300, quality: 68, hue: 355, followers: 3200, project: 'momentum', topic: 'короткие разборы привычек' },
-  { platform: 'youtube', handle: 'fitflow.daily', display_name: 'FitFlow Daily', status: 'healthy', daily_limit: 2, min_gap_min: 260, quality: 74, hue: 20, followers: 1150, project: 'fitflow', topic: 'тренировки дома без инвентаря' },
+  { platform: 'reels', handle: 'pulse.studio', display_name: 'Pulse Studio', status: 'healthy', daily_limit: 3, min_gap_min: 110, quality: 92, hue: 268, followers: 24800, project: 'pulse', topic: 'автоматизация контента и короткие видео', voice: 'ru-narrator', style: { preset: 'violet', pace: 'normal' }, goal_subscribers: 30000, goal_views_month: 900000 },
+  { platform: 'reels', handle: 'momentum.app', display_name: 'Momentum', status: 'healthy', daily_limit: 3, min_gap_min: 95, quality: 84, hue: 250, followers: 18400, project: 'momentum', topic: 'привычки и продуктивность', voice: 'ru-female', style: { preset: 'magenta', pace: 'calm' }, goal_subscribers: 25000, goal_views_month: 700000 },
+  { platform: 'reels', handle: 'fitflow.daily', display_name: 'FitFlow Daily', status: 'warmup', daily_limit: 2, min_gap_min: 140, quality: 71, hue: 300, followers: 6100, project: 'fitflow', topic: 'фитнес дома', voice: 'ru-dariya', style: { preset: 'amber', pace: 'brisk' }, goal_subscribers: 10000, goal_views_month: 250000 },
+  { platform: 'tiktok', handle: 'pulse.studio', display_name: 'Pulse', status: 'healthy', daily_limit: 3, min_gap_min: 90, quality: 88, hue: 275, followers: 41200, project: 'pulse', topic: 'закулисье контент-завода', voice: 'ru-narrator', style: { preset: 'indigo', pace: 'brisk' }, goal_subscribers: 60000, goal_views_month: 1500000 },
+  { platform: 'tiktok', handle: 'momentum.app', display_name: 'Momentum', status: 'cooldown', daily_limit: 2, min_gap_min: 120, quality: 63, hue: 240, followers: 12600, project: 'momentum', topic: 'привычки и дисциплина', voice: 'ru-sergey', style: { preset: 'deep', pace: 'slow' }, goal_subscribers: 20000, goal_views_month: 400000 },
+  { platform: 'youtube', handle: 'pulse.studio', display_name: 'Pulse Studio', status: 'healthy', daily_limit: 2, min_gap_min: 240, quality: 86, hue: 8, followers: 9800, project: 'pulse', topic: 'зомби-истории и разборы контента', voice: 'ru-sergey', style: { preset: 'crimson', pace: 'calm' }, goal_subscribers: 20000, goal_views_month: 1200000, ypp_tier: 'fan' },
+  { platform: 'youtube', handle: 'momentum.shorts', display_name: 'Momentum Shorts', status: 'warmup', daily_limit: 1, min_gap_min: 300, quality: 68, hue: 355, followers: 3200, project: 'momentum', topic: 'короткие разборы привычек', voice: 'ru-female', style: { preset: 'ice', pace: 'normal' }, goal_subscribers: 5000, goal_views_month: 150000 },
+  { platform: 'youtube', handle: 'fitflow.daily', display_name: 'FitFlow Daily', status: 'healthy', daily_limit: 2, min_gap_min: 260, quality: 74, hue: 20, followers: 1150, project: 'fitflow', topic: 'тренировки дома без инвентаря', voice: 'ru-dariya', style: { preset: 'emerald', pace: 'brisk' }, goal_subscribers: 5000, goal_views_month: 120000 },
 ];
 
 const PRODUCTS = [
@@ -109,7 +109,7 @@ function truncateAll() {
   // остальными, а строки без исходников оставлять нельзя (в панели появился бы
   // фильм, файла которого уже нет). Сами файлы в data/sources не трогаем:
   // «Найти на сервере» зарегистрирует их снова.
-  const tables = ['movie_clips', 'movie_sources', 'series_episodes', 'series', 'campaign_posts', 'campaigns', 'brands', 'metrics_daily', 'conversions', 'clicks', 'publications', 'episodes', 'scripts', 'ideas', 'products', 'accounts', 'projects', 'jobs', 'logs', 'accounts_daily'];
+  const tables = ['movie_clips', 'movie_sources', 'series_episodes', 'series', 'campaign_posts', 'campaigns', 'brands', 'metrics_daily', 'conversions', 'clicks', 'publications', 'episodes', 'scripts', 'ideas', 'products', 'competitor_snapshots', 'competitors', 'channel_daily', 'accounts', 'projects', 'jobs', 'logs', 'accounts_daily'];
   for (const t of tables) db.prepare(`DELETE FROM ${t}`).run();
 }
 
@@ -210,10 +210,14 @@ export async function seedBase() {
   for (const a of ACCOUNTS) {
     const id = uid('ac_');
     const projectId = projectIds[a.project] || null;
-    db.prepare(`INSERT INTO accounts (id, platform, handle, display_name, avatar_hue, status, daily_limit, min_gap_min, window_start, window_end, timezone, quality, notes, followers, followers_source, followers_updated_at, project_id, topic, language, visual_style, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, '09:00', '23:00', 'Europe/Moscow', ?, '', ?, 'seed', ?, ?, ?, 'ru', 'cinematic', ?, ?)`)
+    // голос и стиль — свои у каждого канала: в демо это видно сразу, иначе
+    // пульт выглядел бы как один канал, размноженный восемь раз
+    db.prepare(`INSERT INTO accounts (id, platform, handle, display_name, avatar_hue, status, daily_limit, min_gap_min, window_start, window_end, timezone, quality, notes, followers, followers_source, followers_updated_at, project_id, topic, language, visual_style, voice, style, goal_subscribers, goal_views_month, ypp_tier, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, '09:00', '23:00', 'Europe/Moscow', ?, '', ?, 'seed', ?, ?, ?, 'ru', 'cinematic', ?, ?, ?, ?, ?, ?, ?)`)
       .run(id, a.platform, a.handle, a.display_name, a.hue, a.status, a.daily_limit, a.min_gap_min, a.quality,
-        a.followers || 0, ts, projectId, a.topic || '', addDays(ts, -(60 + Math.floor(rnd() * 240))), ts);
+        a.followers || 0, ts, projectId, a.topic || '', a.voice || null, JSON.stringify(a.style || {}),
+        a.goal_subscribers || 0, a.goal_views_month || 0, a.ypp_tier || '',
+        addDays(ts, -(60 + Math.floor(rnd() * 240))), ts);
     accountRows.push({ ...a, id, project_id: projectId });
   }
 
@@ -226,7 +230,7 @@ export async function seedBase() {
     productRows.push({ ...p, id });
   }
 
-  // ── история: 21 день публикаций ───────────────────────────────────────────
+  // ── история: 45 дней публикаций (нужно для сравнения «этот месяц к прошлому»)
   let publishedCount = 0;
   const insertPub = db.prepare(`INSERT INTO publications (id, episode_id, project_id, account_id, platform, variant, title, description, hashtags, cover_seed, click_token, url, status, scheduled_at, published_at, views, likes, comments, shares, clicks, followers, watch_avg, target_views, privacy, cost_cents, created_at)
     VALUES (@id, @episode_id, @project_id, @account_id, @platform, @variant, @title, @description, @hashtags, @cover_seed, @click_token, @url, 'published', @published_at, @published_at, 0, 0, 0, 0, 0, 0, 0, @target_views, @privacy, @cost_cents, @published_at)`);
@@ -248,7 +252,7 @@ export async function seedBase() {
     }
 
     const postsPerDay = p.posts_per_day;
-    for (let d = 20; d >= 1; d--) {
+    for (let d = 44; d >= 1; d--) {
       const postsToday = Math.max(1, Math.round(postsPerDay * (0.7 + rnd() * 0.7)));
       for (let k = 0; k < postsToday; k++) {
         const idea = ideaRows[Math.floor(rnd() * ideaRows.length)];
@@ -283,6 +287,11 @@ export async function seedBase() {
           handle: pubList[0]?.account?.handle || null,
           platforms: pubList.map((x) => x.platform),
         });
+        // эпизод привязываем к каналу, на который он вышел: у каждого канала
+        // своя оригинальность, свои идеи и своя статистика
+        if (pubList[0]?.account?.id) {
+          db.prepare('UPDATE episodes SET account_id = ? WHERE id = ?').run(pubList[0].account.id, episodeId);
+        }
         for (const pub of pubList) {
           const pid = uid('pb_');
           insertPub.run({
@@ -426,13 +435,16 @@ export async function seedBase() {
 
   // раздаём кампании части уже вышедших роликов и считаем деньги по факту просмотров
   // каждый выход = одна публикация (A/B на одном аккаунте — это два выхода)
-  const pubPool = db.prepare(`SELECT pb.id pub_id, pb.views, pb.clicks, pb.published_at, e.id ep_id, e.description
+  // Сначала — выходы, где уже есть конверсии: бренд платит за результат, и в
+  // демо CPA-кампания не должна выглядеть пустой из-за того, что ей достались
+  // ролики без единой продажи.
+  const pubPool = db.prepare(`SELECT pb.id pub_id, pb.views, pb.clicks, pb.published_at, e.id ep_id, e.description,
+      (SELECT COUNT(*) FROM conversions cv WHERE cv.publication_id = pb.id) conv
     FROM publications pb JOIN episodes e ON e.id = pb.episode_id
     WHERE pb.status = 'published'
       AND EXISTS (SELECT 1 FROM clicks c WHERE c.publication_id = pb.id)
-    ORDER BY pb.published_at DESC`).all();
-  const convByPub = new Map(db.prepare('SELECT publication_id pid, COUNT(*) n FROM conversions WHERE publication_id IS NOT NULL GROUP BY publication_id')
-    .all().map((r) => [r.pid, r.n]));
+    ORDER BY (conv > 0) DESC, pb.published_at DESC`).all();
+  const convByPub = new Map(pubPool.map((r) => [r.pub_id, r.conv]));
   let cursor = 0;
   let campaignPosts = 0;
   for (const campaign of campaignRows) {
@@ -498,6 +510,60 @@ export async function seedBase() {
     if (ep?.id) db.prepare("UPDATE series_episodes SET stage = 'script' WHERE id = ?").run(ep.id);
   } catch (err) {
     log({ level: 'warn', actor: 'seed', action: 'seed.series_failed', message: `Демо-сериал не создан: ${String(err.message || err).slice(0, 160)}` });
+  }
+
+  // ── оригинальность: считаем по-настоящему, а не выдумываем
+  // Демо-сценарии собраны из шаблонов, поэтому сходство будет заметным — это
+  // честно и показывает, зачем в приложении эта метрика.
+  try {
+    const { evaluateEpisode } = await import('../engine/originality.js');
+    for (const row of db.prepare("SELECT id FROM episodes WHERE status = 'published'").all()) evaluateEpisode(row.id);
+    const { snapshotChannels } = await import('../engine/monetize.js');
+    snapshotChannels();
+  } catch (err) {
+    log({ level: 'warn', actor: 'seed', action: 'seed.originality_failed', message: String(err.message || err).slice(0, 160) });
+  }
+
+  // ── дневная история каналов: без неё пульт не покажет рост и «когда до денег»
+  const dailyStmt = db.prepare(`
+    INSERT OR REPLACE INTO channel_daily (account_id, day, followers, views, posts, revenue_cents, created_at)
+    VALUES (?, ?, ?, ?, ?, 0, ?)`);
+  for (const a of accountRows) {
+    const agg = db.prepare(`
+      SELECT COALESCE(SUM(views),0) v, COUNT(*) c FROM publications
+       WHERE account_id = ? AND status = 'published' AND published_at >= ?
+    `).get(a.id, addDays(ts, -30)) || { v: 0, c: 0 };
+    // темп роста у каждого канала свой — иначе «рост» выглядел бы одинаково
+    const rate = 0.002 + rnd() * 0.005;
+    for (let d = 29; d >= 0; d -= 1) {
+      const followers = Math.max(0, Math.round((a.followers || 0) * (1 - rate * d)));
+      const views = Math.round(((agg.v || 0) / 30) * (1 - d * 0.004) * (0.6 + rnd() * 0.8));
+      dailyStmt.run(a.id, addDays(ts, -d).slice(0, 10), followers, Math.max(0, views), Math.round((agg.c || 0) / 30), ts);
+    }
+  }
+
+  // ── конкуренты: 3 канала, чтобы раздел «Конкуренты» не был пустым
+  const COMPETITORS = [
+    { platform: 'youtube', handle: '@darkstories', name: 'Dark Stories', niche: 'мистика и городские легенды', followers: 412000, avg_views: 68000, posts_week: 3.5, account: 'pulse.studio', project: 'pulse' },
+    { platform: 'youtube', handle: '@habitlab', name: 'Habit Lab', niche: 'привычки и продуктивность', followers: 128000, avg_views: 24000, posts_week: 5, account: 'momentum.shorts', project: 'momentum' },
+    { platform: 'instagram', handle: '@fitflow.home', name: 'FitFlow Home', niche: 'фитнес дома', followers: 84000, avg_views: 19000, posts_week: 6, account: 'fitflow.daily', project: 'fitflow' },
+  ];
+  for (const c of COMPETITORS) {
+    const acc = accountRows.find((a) => a.handle === c.account && a.project === c.project);
+    const id = uid('cmp_');
+    db.prepare(`
+      INSERT OR IGNORE INTO competitors (id, platform, handle, name, niche, followers, avg_views, posts_week,
+        top_videos, notes, analysis, project_id, account_id, last_checked_at, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, '[]', '', '{}', ?, ?, ?, ?, ?)`)
+      .run(id, c.platform, c.handle, c.name, c.niche, c.followers, c.avg_views, c.posts_week,
+        acc?.project_id || null, acc?.id || null, addDays(ts, -2), addDays(ts, -10), ts);
+    // два снимка: вчера и сегодня — на графике уже видна динамика
+    db.prepare(`INSERT OR REPLACE INTO competitor_snapshots (id, competitor_id, day, followers, views, posts, avg_views, meta, created_at)
+      VALUES (?, ?, ?, ?, 0, 0, ?, '{"source":"seed"}', ?)`)
+      .run(uid('cs_'), id, addDays(ts, -7).slice(0, 10), Math.round(c.followers * 0.985), c.avg_views, ts);
+    db.prepare(`INSERT OR REPLACE INTO competitor_snapshots (id, competitor_id, day, followers, views, posts, avg_views, meta, created_at)
+      VALUES (?, ?, ?, ?, 0, 0, ?, '{"source":"seed"}', ?)`)
+      .run(uid('cs_'), id, ts.slice(0, 10), c.followers, c.avg_views, ts);
   }
 
   return { projects: PROJECTS.length, accounts: ACCOUNTS.length, publications: publishedCount };

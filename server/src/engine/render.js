@@ -124,25 +124,30 @@ const coverBadges = ['разбор', '3 шага', 'без воды', 'пров�
 /**
  * Собирает mp4 и две обложки для эпизода.
  * Возвращает пути относительно data/ (для отдачи через /media) и метрики.
+ *
+ * paletteIndex — стиль канала (0…N). Если не задан, палитра выбирается по id
+ * эпизода, как раньше: старые ролики и ручные рендеры не меняют вид.
  */
-export async function renderEpisode({ episode, project, scenes, handle, audioPath = null }) {
+export async function renderEpisode({ episode, project, scenes, handle, audioPath = null, paletteIndex = null }) {
   if (!renderAvailable()) {
     return { ok: false, reason: 'render_disabled' };
   }
 
   // рендеры сериализуем: ffmpeg и так забирает все ядра, параллельность только вредит
-  const job = renderChain.then(() => renderOne({ episode, project, scenes, handle, audioPath }));
+  const job = renderChain.then(() => renderOne({ episode, project, scenes, handle, audioPath, paletteIndex }));
   renderChain = job.catch(() => {});
   return job;
 }
 
-async function renderOne({ episode, project, scenes, handle, audioPath }) {
+async function renderOne({ episode, project, scenes, handle, audioPath, paletteIndex = null }) {
   const started = Date.now();
   const id = String(episode.id).replace(/[^a-z0-9_]/gi, '');
   const workDir = path.join(MEDIA_DIR, 'tmp', id);
   fs.mkdirSync(workDir, { recursive: true });
 
-  const palette = PALETTES[hash(episode.id) % PALETTES.length];
+  // сид палитры: стиль канала, если он задан, иначе прежнее поведение
+  const styleSeed = Number.isInteger(paletteIndex) && paletteIndex >= 0 ? paletteIndex : hash(episode.id);
+  const palette = PALETTES[styleSeed % PALETTES.length];
   const projectName = project?.name || 'Pulse';
   const usable = (scenes && scenes.length ? scenes : [{ text: episode.title, seconds: 5 }])
     .map((s) => ({ text: sanitize(s.text || ''), seconds: Math.max(2.5, Math.min(9, Number(s.seconds) || 5)) }))
@@ -197,7 +202,7 @@ async function renderOne({ episode, project, scenes, handle, audioPath }) {
   // обложки A/B — разные палитры и композиция
   const coverPaths = {};
   for (const [i, variant] of ['A', 'B'].entries()) {
-    const pal = PALETTES[(hash(episode.id) + (i ? 2 : 0)) % PALETTES.length];
+    const pal = PALETTES[(styleSeed + (i ? 2 : 0)) % PALETTES.length];
     const svg = buildCover({
       title: episode.title,
       subtitle: i ? 'смотри разбор' : 'смотри до конца',
@@ -315,9 +320,12 @@ async function renderOne({ episode, project, scenes, handle, audioPath }) {
 export async function renderCover({ episode, project, handle }) {
   if (!renderAvailable()) return { ok: false, reason: 'render_disabled' };
   const id = String(episode.id).replace(/[^a-z0-9_]/gi, '');
+  // обложка пересобирается вне конвейера: палитра та же, что у самого ролика —
+  // по id эпизода (у рендера с палитрой канала стиль всё равно один на канал)
+  const styleSeed = hash(episode.id);
   const out = {};
   for (const [i, variant] of ['A', 'B'].entries()) {
-    const pal = PALETTES[(hash(episode.id) + (i ? 2 : 0)) % PALETTES.length];
+    const pal = PALETTES[(styleSeed + (i ? 2 : 0)) % PALETTES.length];
     const svg = buildCover({
       title: episode.title,
       subtitle: i ? 'смотри разбор' : 'смотри до конца',

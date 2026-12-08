@@ -2074,6 +2074,175 @@ try {
   }
 } catch (err) { fail('нарезка: вертикальный клип', err); }
 
+
+// ── пульт каналов: голос, стиль, монетизация ────────────────────────────────
+try {
+  const { db } = await import('../src/core/db.js');
+  const {
+    desk, dossier, updateChannel, renderProfile, channelIdeas, voiceInfo, VOICE_CATALOG,
+  } = await import('../src/engine/channels.js');
+  const { channelLadder, ytRules, snapshotChannels, monetizationBoard } = await import('../src/engine/monetize.js');
+
+  const account = db.prepare("SELECT * FROM accounts WHERE platform = 'reels' ORDER BY followers DESC").get();
+  if (!account) throw new Error('в демо-данных нет аккаунтов');
+
+  // голос и стиль канала: сохраняем, читаем, применяем
+  updateChannel(account.id, { voice: 'ru-dariya', style: { preset: 'teal', pace: 'brisk' }, goal_subscribers: 5000 });
+  const row = db.prepare('SELECT voice, style, goal_subscribers FROM accounts WHERE id = ?').get(account.id);
+  if (row.voice !== 'ru-dariya') throw new Error(`голос не сохранился: ${row.voice}`);
+  const style = JSON.parse(row.style || '{}');
+  if (style.preset !== 'teal' || style.rate !== 6) throw new Error(`стиль не сохранился: ${row.style}`);
+  if (Number(row.goal_subscribers) !== 5000) throw new Error('цель не сохранилась');
+  const applied = renderProfile(account.id);
+  if (applied.palette !== 5 || applied.rate !== 6) throw new Error(`рендер получил палитру ${applied.palette}, темп ${applied.rate}`);
+  let threw = false;
+  try { updateChannel(account.id, { voice: 'просто-строка' }); } catch { threw = true; }
+  if (!threw) throw new Error('неизвестный голос принят без ошибки');
+  if (!VOICE_CATALOG.every((v) => voiceInfo(v.id)?.voice === v.voice)) throw new Error('каталог голосов не резолвится');
+  ok('канал: голос и стиль', `${row.voice}, палитра ${applied.palette}, темп ${applied.rate}%`);
+
+  // монетизация: пороги и переходы между уровнями
+  const rules2026 = ytRules({ asOf: new Date('2026-06-01') });
+  const rules2027 = ytRules({ asOf: new Date('2027-03-01') });
+  if (rules2026.ads.watchHours !== 4000) throw new Error('порог 2026 неверный');
+  if (rules2027.ads.watchHours !== 8000 || rules2027.ads.shortsViews !== 20000000) throw new Error('порог 2027 не удвоился');
+
+  // синтетический канал: 500 подписчиков + 3 загрузки + 3,1 млн просмотров Shorts
+  const pid = db.prepare('SELECT id FROM projects LIMIT 1').get().id;
+  const testAcc = 'ac_smoke_monetize';
+  db.prepare(`INSERT OR REPLACE INTO accounts (id, platform, handle, display_name, followers, created_at, updated_at)
+    VALUES (?, 'youtube', 'smoke.yt', 'Smoke YT', 500, ?, ?)`).run(testAcc, new Date().toISOString(), new Date().toISOString());
+  const epId = 'ep_smoke_monetize';
+  const pubAt = new Date(Date.now() - 5 * 86400000).toISOString();
+  db.prepare(`INSERT OR REPLACE INTO episodes (id, project_id, account_id, title, status, stage, created_at, updated_at)
+    VALUES (?, ?, ?, 'Smoke', 'published', 'published', ?, ?)`).run(epId, pid, testAcc, pubAt, pubAt);
+  const pubStmt = db.prepare(`INSERT OR REPLACE INTO publications (id, episode_id, project_id, account_id, platform, status, published_at, views, created_at)
+    VALUES (?, ?, ?, ?, 'youtube', 'published', ?, ?, ?)`);
+  for (let i = 0; i < 3; i += 1) pubStmt.run(`pb_smoke_${i}`, epId, pid, testAcc, pubAt, Math.round(3100000 / 3), pubAt);
+  const ladderFan = channelLadder(testAcc);
+  if (ladderFan.stage !== 'ready_fan' && ladderFan.stage !== 'fan') throw new Error(`ожидался нижний уровень, получено ${ladderFan.stage}`);
+  const shortsRow = ladderFan.progress.find((p) => p.key === 'shorts');
+  if (!shortsRow || shortsRow.have < 3000000) throw new Error(`просмотры Shorts не зачлись: ${shortsRow?.have}`);
+  if (!ladderFan.progress.find((p) => p.key === 'uploads')?.done) throw new Error('загрузки за 90 дней не зачлись');
+  db.prepare('UPDATE accounts SET followers = 1200 WHERE id = ?').run(testAcc);
+  for (let i = 0; i < 3; i += 1) db.prepare('UPDATE publications SET views = 3400000 WHERE id = ?').run(`pb_smoke_${i}`);
+  const ladderAds = channelLadder(testAcc);
+  if (ladderAds.stage !== 'ready_ads') throw new Error(`ожидалась готовность к YPP, получено ${ladderAds.stage}`);
+  db.prepare('DELETE FROM publications WHERE episode_id = ?').run(epId);
+  db.prepare('DELETE FROM episodes WHERE id = ?').run(epId);
+  db.prepare('DELETE FROM accounts WHERE id = ?').run(testAcc);
+  ok('монетизация: пороги и уровни', `2026: ${rules2026.ads.watchHours} ч → 2027: ${rules2027.ads.watchHours} ч; fan → ads пройдены`);
+
+  // дневной снимок идемпотентен
+  const snap1 = snapshotChannels();
+  const snap2 = snapshotChannels();
+  const today = new Date().toISOString().slice(0, 10);
+  const rowsToday = db.prepare('SELECT COUNT(*) n FROM channel_daily WHERE day = ?').get(today).n;
+  if (snap1.accounts !== snap2.accounts) throw new Error('снимок каналов нестабилен');
+  if (rowsToday !== snap1.accounts) throw new Error(`строк за сегодня ${rowsToday}, каналов ${snap1.accounts}`);
+  ok('история каналов', `${rowsToday} строк за ${today}, повтор не дублирует`);
+
+  // пульт и досье
+  const board = desk({ sort: 'views' });
+  if (!board.accounts.length) throw new Error('пульт пуст');
+  const first = board.accounts[0];
+  for (const key of ['voice', 'style', 'monetization', 'health', 'nextAction', 'views30']) {
+    if (!(key in first)) throw new Error(`в карточке канала нет ${key}`);
+  }
+  if (board.totals.views30 !== board.accounts.reduce((a, x) => a + x.views30, 0)) throw new Error('итоги пульта не сходятся с карточками');
+  const sorted = board.accounts.every((x, i, arr) => i === 0 || arr[i - 1].views30 >= x.views30);
+  if (!sorted) throw new Error('сортировка по просмотрам нарушена');
+  const d = dossier(first.id);
+  if (!d || !d.profile || !d.actions.length || !d.monetization) throw new Error('досье неполное');
+  if (!Array.isArray(d.history)) throw new Error('в досье нет истории');
+  const board1004 = monetizationBoard();
+  if (!board1004.rules || board1004.summary.total !== board.accounts.length) throw new Error('сводка монетизации не сходится');
+  ok('пульт каналов', `${board.accounts.length} каналов, ${board.totals.posts30} публикаций, досье с ${d.actions.length} действиями`);
+
+  // идеи под канал: две генерации подряд не плодят дубли
+  const ideas1 = channelIdeas(first.id, { count: 4 });
+  const ideas2 = channelIdeas(first.id, { count: 4 });
+  const titles = db.prepare("SELECT title FROM ideas WHERE account_id = ? AND status = 'new'").all(first.id).map((r) => r.title);
+  const uniq = new Set(titles.map((t) => t.toLowerCase()));
+  if (!ideas1.created.length) throw new Error('идеи для канала не создались');
+  if (uniq.size !== titles.length) throw new Error(`дубли в идеях канала: ${titles.length} строк, ${uniq.size} уникальных`);
+  ok('идеи канала', `создано ${ideas1.created.length} + ${ideas2.created.length}, дублей нет`);
+
+  // оригинальность: одинаковая речь похожа, разная — нет
+  const { check, evaluateEpisode, shingles, overlap, scriptText } = await import('../src/engine/originality.js');
+  const realEp = db.prepare("SELECT * FROM episodes WHERE account_id = ? AND status = 'published' LIMIT 1").get(first.id);
+  if (!realEp) throw new Error('у канала нет опубликованных эпизодов для проверки');
+  // проверяем на реальном тексте канала: копия должна получить высокое сходство,
+  // посторонний текст — низкое
+  const same = check({ text: scriptText(realEp), title: realEp.title, projectId: pid, accountId: first.id, excludeId: realEp.id });
+  const other = check({ text: 'Совсем другой текст про кухню, тесто и утренний кофе без спешки', title: 'Другое', projectId: pid, accountId: first.id });
+  if (same.score <= other.score) throw new Error(`сходство не различается: ${same.score} vs ${other.score}`);
+  if (same.level === 'ok') throw new Error(`копия своего текста не помечена: ${same.score}`);
+  if (other.level !== 'ok') throw new Error(`посторонний текст помечен как похожий: ${other.score}`);
+  if (overlap('a b c', 'a b c') !== 1) throw new Error('Жаккар сломан');
+  if (shingles('зомби выживание город руины последний герой').size < 2) throw new Error('шинглы не строятся');
+  const pub = db.prepare("SELECT id FROM episodes WHERE status = 'published' LIMIT 1").get();
+  if (pub) {
+    evaluateEpisode(pub.id);
+    if (!db.prepare('SELECT originality FROM episodes WHERE id = ?').get(pub.id)) { /* 0 — валидный результат */ }
+    const meta = JSON.parse(db.prepare('SELECT originality_meta FROM episodes WHERE id = ?').get(pub.id).originality_meta || '{}');
+    if (!meta.checkedAt) throw new Error('оригинальность не сохранена в эпизод');
+  }
+  ok('оригинальность', `похожий текст ${Math.round(same.score * 100)}%, разный ${Math.round(other.score * 100)}%, сохранено в эпизод`);
+
+  // палитры: у каждого канала свой стиль, палитр заведомо много
+  const { PALETTES } = await import('../src/engine/scene.js');
+  const unique = new Set(PALETTES.map((p) => p.a.toLowerCase()));
+  if (PALETTES.length < 11 || unique.size !== PALETTES.length) throw new Error(`палитр ${PALETTES.length}, уникальных ${unique.size}`);
+  ok('стили каналов', `${PALETTES.length} палитр, все различимы`);
+} catch (err) { fail('пульт каналов и монетизация', err); }
+
+// ── конкуренты ──────────────────────────────────────────────────────────────
+try {
+  const { db } = await import('../src/core/db.js');
+  const {
+    parseHandle, addCompetitor, listCompetitors, updateManual, refreshCompetitor,
+    competitorDigest, removeCompetitor,
+  } = await import('../src/engine/competitors.js');
+
+  const variants = [
+    ['https://www.youtube.com/@habitlab', '@habitlab'],
+    ['@habitlab', '@habitlab'],
+    ['youtube.com/c/habitlab/', '@habitlab'],
+    ['https://youtube.com/channel/UC1234567890abcdefghij', 'UC1234567890abcdefghij'],
+  ];
+  for (const [input, expected] of variants) {
+    const parsed = parseHandle(input, 'youtube');
+    if (parsed.handle !== expected) throw new Error(`${input} → ${parsed.handle}, ожидалось ${expected}`);
+  }
+  const ig = parseHandle('https://instagram.com/fitflow.home/?hl=ru', 'instagram');
+  if (ig.handle !== 'fitflow.home' || ig.platform !== 'instagram') throw new Error(`Instagram-ссылка разобрана как ${ig.handle}`);
+
+  const added = await addCompetitor({
+    url: '@smoke_competitor', platform: 'youtube', name: 'Smoke Channel',
+    projectId: db.prepare('SELECT id FROM projects LIMIT 1').get().id, followers: 1500, avgViews: 300,
+  });
+  if (added.exists) throw new Error('канал добавился повторно');
+  const dup = await addCompetitor({ url: '@smoke_competitor', platform: 'youtube' });
+  if (!dup.exists) throw new Error('повторный канал не распознан');
+  const list = listCompetitors({});
+  const item = list.items.find((x) => x.id === added.id);
+  if (!item) throw new Error('конкурент не попал в список');
+  if (item.followers !== 1500) throw new Error(`подписчики ${item.followers}`);
+  if (!list.bestPractices.length) throw new Error('нет базы лучших практик');
+  const updated = updateManual(added.id, { followers: 2100, postsWeek: 4 });
+  if (updated.followers !== 2100 || updated.delta7 === undefined) throw new Error('ручное обновление не сработало');
+  const refreshed = await refreshCompetitor(added.id);
+  if (!refreshed.ok && !refreshed.manual) throw new Error('обновление без ключа должно сохранять ручные цифры');
+  const digest = competitorDigest({});
+  if (!digest.note || !Array.isArray(digest.formats)) throw new Error('дайджест неполный');
+  const removed = removeCompetitor(added.id);
+  if (!removed.removed) throw new Error('конкурент не удалился');
+  const snaps = db.prepare('SELECT COUNT(*) n FROM competitor_snapshots WHERE competitor_id = ?').get(added.id).n;
+  if (snaps !== 0) throw new Error('снимки конкурента остались после удаления');
+  ok('конкуренты', `${variants.length} формата ссылок, ручные цифры, снимки, дайджест, удаление`);
+} catch (err) { fail('конкуренты', err); }
+
 fs.rmSync(tmp, { recursive: true, force: true });
 
 // ── отчёт ───────────────────────────────────────────────────────────────────
