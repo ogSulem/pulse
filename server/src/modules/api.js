@@ -42,6 +42,7 @@ import {
 import fs from 'node:fs';
 import path from 'node:path';
 import { checkPassword, issueToken, verifyToken, tokenFromRequest, sessionCookie, clearCookie, SESSION_COOKIE } from './auth.js';
+import { escapeCsvCell } from '../core/security.js';
 import { originFromRequest } from '../core/publicurl.js';
 import { oauthStatus, startFlow, finishFlow } from '../engine/oauth.js';
 import { boot } from '../core/boot.js';
@@ -285,8 +286,18 @@ api.get('/meta', (_req, res) => {
 });
 
 // ─── Covers (без авторизации: используются как <img src>) ───────────────────
+// Обложка рисуется на сервере, поэтому params — единственное место, где в SVG
+// может попасть чужой текст. Раньше подходил любой seed: /covers/../../etc/passwd
+// всё равно отдавал картинку с кодом 200, и мониторинг не видел, что маршрут
+// отвечает на мусор. Seed — это «id-заголовок» с кириллицей и пробелами
+// (pipeline.js: `${id}-${title}`), поэтому разрешаем буквы любого алфавита,
+// цифры, пробел, точку, дефис и подчёркивание — но не слэш и не «..».
+const COVER_SEED = /^(?!.*\.\.)[\p{L}\p{N} :._-]{1,120}$/u;
 api.get('/covers/:seed', (req, res) => {
-  const seed = req.params.seed.replace(/\.svg$/, '');
+  const seed = String(req.params.seed || '').replace(/\.svg$/i, '');
+  if (!COVER_SEED.test(seed)) {
+    return res.status(404).json({ error: 'not_found', message: 'Обложка не найдена' });
+  }
   const title = String(req.query.title || '').slice(0, 90) || 'Pulse';
   const svg = coverSvg({ title, subtitle: req.query.sub || 'reel', seed, index: num(req.query.i, 0), hot: req.query.hot === '1' });
   res.set('Content-Type', 'image/svg+xml; charset=utf-8');
@@ -669,11 +680,12 @@ api.patch('/scripts/:id', (req, res) => {
 
 // ─── Эпизоды ────────────────────────────────────────────────────────────────
 api.get('/episodes', (req, res) => {
-  const { status, projectId, limit = 60, light } = req.query;
+  const { status, projectId, light } = req.query;
+  const limit = clamp(num(req.query.limit, 60), 1, 200);
   // light=1 — карточки для лент (в 8 раз меньше трафика). Полную запись ролика
   // отдаёт /episodes/:id: сценарий с правками нужен только в дровере.
   if (light === '1' || light === 'true') {
-    return res.json(episodeCards({ limit: clamp(num(limit, 60), 1, 200), status, projectId }));
+    return res.json(episodeCards({ limit, status, projectId }));
   }
   const where = [];
   const params = [];
@@ -688,7 +700,7 @@ api.get('/episodes', (req, res) => {
       (SELECT b.name FROM campaigns c JOIN brands b ON b.id = c.brand_id WHERE c.id = e.campaign_id) campaign_brand
     FROM episodes e LEFT JOIN projects p ON p.id = e.project_id
     ${where.length ? 'WHERE ' + where.join(' AND ') : ''}
-    ORDER BY COALESCE(e.scheduled_at, e.updated_at) DESC LIMIT ?`).all(...params, clamp(num(limit, 60), 1, 200));
+    ORDER BY COALESCE(e.scheduled_at, e.updated_at) DESC LIMIT ?`).all(...params, limit);
   res.json(rows.map(episodeRow));
 });
 
@@ -871,10 +883,19 @@ api.post('/episodes/bulk', (req, res) => {
   }
   const gate = ['script', 'voice', 'ready'].includes(String(req.body?.gate || '')) ? String(req.body.gate) : null;
   const limit = clamp(num(req.body?.limit, 25), 1, 50);
-  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, limit) : null;
+  // ids может прийти из формы или из localStorage — доверять форме массива мало.
+  // null/1/{} превращались в строки «null», «1», «[object Object]», и запрос
+  // молча одобрял всю очередь «по фильтру». Теперь не-строки отбрасываются,
+  // а пустой после чистки список — это ошибка, а не «одобри всё».
+  const ids = Array.isArray(req.body?.ids)
+    ? [...new Set(req.body.ids.filter((v) => typeof v === 'string' && v.trim()).map((v) => v.trim()))].slice(0, limit)
+    : null;
+  if (ids && !ids.length) {
+    return res.status(400).json({ error: 'validation', message: 'Нужен непустой список id роликов' });
+  }
 
   let rows;
-  if (ids?.length) {
+  if (ids) {
     rows = db.prepare(`SELECT * FROM episodes WHERE status = 'review' AND id IN (${ids.map(() => '?').join(',')})`)
       .all(...ids);
   } else {
@@ -2282,10 +2303,7 @@ api.patch('/settings', (req, res) => {
 });
 
 // ─── Экспорт / бэкап ────────────────────────────────────────────────────────
-const csvEscape = (v) => {
-  const s = v == null ? '' : String(v);
-  return /[",;\n]/.test(s) ? `"${s.replace(/"/g, '""')}"` : s;
-};
+const csvEscape = escapeCsvCell;
 const toCsv = (rows, columns) => {
   const head = columns.map((c) => c.title).join(';');
   const body = rows.map((r) => columns.map((c) => csvEscape(typeof c.value === 'function' ? c.value(r) : r[c.value])).join(';')).join('\n');

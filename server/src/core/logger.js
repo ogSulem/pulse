@@ -1,5 +1,6 @@
 import { db } from './db.js';
 import { nowIso, uid } from './utils.js';
+import { redactMeta, redactText } from './security.js';
 
 // Единый журнал действий: аудит + живая лента событий для UI.
 // Подготовленные запросы кэшируем: журнал пишется на каждом шаге конвейера, и
@@ -23,8 +24,11 @@ export function log({ level = 'info', actor = 'system', action, entityType = '',
     action,
     entity_type: entityType,
     entity_id: entityId,
-    message,
-    meta: JSON.stringify(meta || {}),
+    // в сообщение тоже попадают URL с токеном (?token=…) и «Bearer …»
+    message: redactText(String(message ?? '')),
+    // журнал читают в интерфейсе и выгружают в CSV: ключи, токены и пароли
+    // не должны попадать туда даже случайно (например, meta: patch настроек)
+    meta: JSON.stringify(redactMeta(meta || {})),
   };
   stmt(
     'INSERT INTO logs (id, ts, level, actor, action, entity_type, entity_id, message, meta) VALUES (@id, @ts, @level, @actor, @action, @entity_type, @entity_id, @message, @meta)'

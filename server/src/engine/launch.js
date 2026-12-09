@@ -15,6 +15,7 @@ import path from 'node:path';
 import { db, getSettings, setSettings, nowIso } from '../core/db.js';
 import { log } from '../core/logger.js';
 import { publicBase as publicBaseOf } from '../core/publicurl.js';
+import { assertPublicUrl } from '../core/security.js';
 import { DATA_DIR } from '../core/boot.js';
 
 const MEDIA_DIR = process.env.PULSE_MEDIA_DIR || path.join(DATA_DIR, 'media');
@@ -124,6 +125,12 @@ export async function publicUrlCheck({ url = null, timeoutMs = 8000, fetchImpl =
   }
   if (!/^https?:\/\//i.test(base)) {
     return { ok: false, url: base, reason: 'адрес должен начинаться с http:// или https://', hint: 'Укажите полный URL, например https://pulse.example.com' };
+  }
+  // проверку делает сервер, поэтому адрес «внутрь себя» отсекаем до запроса:
+  // иначе метаданные облака или /api/backup отвечали 200 и проверка «проходила»
+  const safe = assertPublicUrl(base);
+  if (!safe.ok) {
+    return { ok: false, url: base, reason: safe.reason, hint: 'Укажите внешний адрес панели — тот, который открывается с телефона' };
   }
 
   const started = Date.now();
