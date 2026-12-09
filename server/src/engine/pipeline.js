@@ -118,6 +118,36 @@ export function advanceEpisode(episodeId, { to = null, scheduleAt = null } = {})
 }
 
 /**
+ * Повтор после ошибки. Раньше «Повторить» всегда начинало с идеи — и стирало
+ * текст, который владелец уже поправил руками. Теперь ролик продолжает с того
+ * шага, где упал, если сценарий уже есть.
+ */
+export function retryEpisode(episodeId) {
+  const episode = getEpisode(episodeId);
+  if (!episode) return null;
+  db.prepare("UPDATE jobs SET status = 'done' WHERE status IN ('pending','running') AND payload LIKE ?").run(`%${episodeId}%`);
+
+  const scenes = parseJson(episode.scenes, []);
+  if (!scenes.length) {
+    touchEpisode(episodeId, { status: 'queued', stage: 'idea', progress: STAGE_PROGRESS.idea, error: null, attempts: 0, gate: null });
+    enqueue('episode.prepare', { episodeId }, { delayMs: 500, priority: 3, dedupeKey: `prepare:${episodeId}` });
+    log({ level: 'info', actor: 'user', action: 'episode.retry', entityType: 'episode', entityId: episodeId, message: 'Повторный запуск с идеи: сценария ещё нет' });
+    return getEpisode(episodeId);
+  }
+
+  const stage = String(episode.stage || 'script');
+  const step = stage === 'voice' ? 'voice' : stage === 'footage' ? 'footage' : 'edit';
+  touchEpisode(episodeId, { status: 'generating', stage, progress: STAGE_PROGRESS[stage] || 40, error: null, attempts: 0, gate: null });
+  enqueue('episode.render', { episodeId, step }, { delayMs: 500, priority: 4, dedupeKey: `render:${episodeId}:${step}:retry` });
+  log({
+    level: 'info', actor: 'user', action: 'episode.retry', entityType: 'episode', entityId: episodeId,
+    message: `Повтор с шага «${stage}»: правки сценария сохранены`,
+    meta: { step },
+  });
+  return getEpisode(episodeId);
+}
+
+/**
  * Переписывает сценарий с нуля, сохраняя идею, канал и расписание.
  * Всё, что посчитано по старому тексту (вирусный скор, оригинальность,
  * комплаенс, креатив, паспорт ИИ, файлы), удаляется: иначе интерфейс
@@ -625,7 +655,9 @@ registerHandler('episode.render', async ({ episodeId, step }, job) => {
     enqueue('episode.publish', { episodeId }, { delayMs: Math.max(1500, new Date(scheduledAt).getTime() - Date.now()), priority: 2 });
   } catch (err) {
     if ((job?.attempts || 1) < 3) throw err; // очередь сделает retry с backoff
-    touchEpisode(episodeId, { status: 'failed', stage: step, error: String(err.message || err), progress: STAGE_PROGRESS[step] || 40 });
+    // упавший ролик не «ждёт решения»: гейт снимаем, иначе в интерфейсе
+    // одновременно «ошибка» и «ждёт вашего шага»
+    touchEpisode(episodeId, { status: 'failed', stage: step, error: String(err.message || err), progress: STAGE_PROGRESS[step] || 40, gate: null });
     log({ level: 'error', actor: 'engine', action: 'episode.failed', entityType: 'episode', entityId: episodeId, message: `Этап «${step}» провален: ${err.message}`, meta: { step } });
   }
 });
