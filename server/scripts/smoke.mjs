@@ -306,6 +306,73 @@ try {
   ok('пошаговый режим', 'остановка после сценария, одобрение продолжает, ручной не стартует сам');
 } catch (err) { fail('пошаговый режим', err); }
 
+// ── контроль не обходится: пауза, массовое одобрение, переписывание ─────────
+try {
+  const { createEpisode, advanceEpisode } = await import('../src/engine/pipeline.js');
+  const { db, nowIso } = await import('../src/core/db.js');
+  const project = db.prepare('SELECT * FROM projects LIMIT 1').get();
+  const ep = createEpisode({ projectId: project.id, autopilot: 0, topic: 'smoke: гейт-гигиена' }).id;
+  db.prepare("UPDATE episodes SET status = 'review', gate = 'script', control = 'steps' WHERE id = ?").run(ep);
+  db.prepare("DELETE FROM jobs WHERE payload LIKE ?").run(`%${ep}%`);
+  // «продолжить» на шаге не должно ставить ролик в расписание без файла
+  const resumed = advanceEpisode(ep, {});
+  if (resumed.status !== 'generating') throw new Error(`resume на шаге: ${resumed.status}`);
+  if (db.prepare("SELECT 1 x FROM jobs WHERE payload LIKE ? AND type = 'episode.publish'").get(`%${ep}%`)) {
+    throw new Error('на шаге создана задача публикации');
+  }
+  // публикатор сам не возьмёт ролик с гейтом, даже если он в расписании
+  db.prepare("UPDATE episodes SET status = 'scheduled', gate = 'script', scheduled_at = ? WHERE id = ?").run(nowIso(), ep);
+  db.prepare("DELETE FROM jobs WHERE payload LIKE ?").run(`%${ep}%`);
+  const { drain } = await import('../src/core/queue.js');
+  const { enqueue } = await import('../src/core/queue.js');
+  enqueue('episode.publish', { episodeId: ep }, { priority: 1 });
+  await drain(2);
+  const afterPublish = db.prepare('SELECT status, gate FROM episodes WHERE id = ?').get(ep);
+  if (afterPublish.status === 'published') throw new Error('гейтованный ролик опубликован');
+  if (afterPublish.status !== 'review') throw new Error(`статус после попытки публикации: ${afterPublish.status}`);
+  db.prepare('DELETE FROM jobs WHERE payload LIKE ?').run(`%${ep}%`);
+  db.prepare('DELETE FROM episodes WHERE id = ?').run(ep);
+  ok('гейт не обходится', 'resume продолжает шаг, публикатор не берёт ролик с гейтом');
+} catch (err) { fail('гейт не обходится', err); }
+
+// ── переписывание сценария стирает всё, что считалось по старому тексту ─────
+try {
+  const { db, nowIso } = await import('../src/core/db.js');
+  const project = db.prepare('SELECT * FROM projects LIMIT 1').get();
+  const id = 'ep_smoke_revise';
+  const { uid } = await import('../src/core/utils.js');
+  db.prepare(`INSERT INTO episodes (id, project_id, title, scenes, status, stage, progress, risk, attempts,
+      autopilot, viral, viral_meta, originality, originality_meta, creative, ai_meta, compliance, gate, created_at, updated_at)
+    VALUES (?, ?, 'smoke: переписать', ?, 'review', 'ready', 100, 20, 1, 1, 74, '{"x":1}', 33, '{"score":0.33}', '{"hook":"x"}', '{"steps":[]}', '{"ok":true}', 'ready', ?, ?)`)
+    .run(id, project.id, JSON.stringify([{ n: 1, text: 'старый текст сценария про охваты и удержание' }]), nowIso(), nowIso());
+  const { reviseEpisode } = await import('../src/engine/pipeline.js');
+  const row = reviseEpisode(id);
+  if (row.status !== 'queued' || row.gate) throw new Error('статус после переписывания не сброшен');
+  if (JSON.parse(row.scenes || '[]').length) throw new Error('старые сцены остались');
+  if (Number(row.viral) !== 0 || Number(row.originality) !== 0) throw new Error('оценки старого текста остались');
+  if (row.compliance || row.creative) throw new Error('старый комплаенс/креатив остался');
+  db.prepare('DELETE FROM jobs WHERE payload LIKE ?').run(`%${id}%`);
+  db.prepare('DELETE FROM episodes WHERE id = ?').run(id);
+  ok('переписывание сценария', 'сцены, оценки, комплаенс и креатив старого текста убраны');
+} catch (err) { fail('переписывание сценария', err); }
+
+// ── клиент и сервер не расходятся: все вызовы фронта есть в API ─────────────
+try {
+  const fsx = await import('node:fs');
+  const clientSrc = fsx.readFileSync(new URL('../../web/src/lib/api.js', import.meta.url), 'utf8');
+  const serverSrc = fsx.readFileSync(new URL('../src/modules/api.js', import.meta.url), 'utf8');
+  const norm = (p) => p.replace(/\$\{[^}]*\}/g, ':p').replace(/:[a-zA-Z]+/g, ':p').replace(/\?.*$/, '').replace(/\/+$/, '');
+  const client = new Set();
+  for (const m of clientSrc.matchAll(/request\(\s*[`'"]([^`'"]+)/g)) {
+    if (m[1].startsWith('/')) client.add(norm(m[1]));
+  }
+  const server = new Set([...serverSrc.matchAll(/api\.(?:get|post|patch|delete|put)\('([^']+)'/g)].map((m) => norm(m[1])));
+  // шаблонные куски со вложенными ${…} не разбираем: это ложные срабатывания
+  const missing = [...client].filter((p) => !server.has(p) && !/[${}]/.test(p));
+  if (missing.length) throw new Error(`фронт вызывает несуществующие маршруты: ${missing.join(', ')}`);
+  ok('контракт клиент ↔ сервер', `${client.size} вызовов фронта на ${server.size} маршрутов сервера`);
+} catch (err) { fail('контракт клиент ↔ сервер', err); }
+
 // ── уникальность между каналами: один бренд не повторяет себя ───────────────
 try {
   const { check } = await import('../src/engine/originality.js');
@@ -1272,6 +1339,8 @@ try {
   if (typeof data.published !== 'number' || !Array.isArray(data.blockers)) throw new Error('сводка собрана неверно');
   const text = notify.digestText(data);
   if (!/сводка/.test(text) || text.length < 40) throw new Error('текст сводки пустой');
+  // в сводке должно быть видно не «8 на проверке», а что именно нужно сделать
+  if (data.waiting > 0 && !text.includes('Ждут вашего шага')) throw new Error('в сводке нет разбивки ожидания по шагам');
 
   const sent = await notify.sendTelegram('<b>x</b>', {
     token: '1:test', chat: '42',

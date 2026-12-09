@@ -7,7 +7,7 @@ import { uid, parseJson, clamp, num, slugify, addDays, addMinutes, fmtNum } from
 import { FORMAT_LABELS, FORMATS, generateIdeas, hashtagsFor, coverSvg, nicheFor, riskScore, NICHES_LIST } from '../engine/brain.js';
 import {
   createEpisode, nextSlot, nextSlotPlan, pickAccount, platformQuota, collectAnalytics, sweepDueEpisodes,
-  recoverEpisodeStates, touchEpisode, advanceEpisode, resolveControl, CONTROL_MODES,
+  recoverEpisodeStates, touchEpisode, advanceEpisode, resolveControl, reviseEpisode, CONTROL_MODES,
 } from '../engine/pipeline.js';
 import { scheduleInsights, bestHours, planSlot, upcomingSlots, localParts } from '../engine/schedule.js';
 import { forecastEpisode, projectHealth, autopilotPolicy, rankEpisodes, recalculateAccountQuality } from '../engine/forecast.js';
@@ -792,18 +792,16 @@ api.post('/episodes/:id/action', (req, res) => {
       message: `Шаг «${step}» запущен вручную`, meta: { step },
     });
   } else if (action === 'revise') {
-    // переписать сценарий заново, сохранив идею и канал: правки текста — самая
-    // частая операция в контрольном режиме
-    dropJobs();
-    touchEpisode(e.id, {
-      script_id: null, scenes: '[]', description: '', hashtags: '[]', gate: null,
-      status: 'queued', stage: 'idea', progress: 4, error: null, video_path: null, video_bytes: null, cover_paths: null,
-    });
-    enqueue('episode.prepare', { episodeId: e.id }, { delayMs: 400, priority: 3, dedupeKey: `prepare:${e.id}` });
-    log({ level: 'info', actor, action: 'episode.revise', entityType: 'episode', entityId: e.id, message: 'Сценарий переписывается заново' });
+    reviseEpisode(e.id);
+    return res.json({ ok: true, episode: episodeRow(db.prepare('SELECT * FROM episodes WHERE id = ?').get(e.id)) });
   } else if (action === 'set_control') {
     const mode = String(req.body?.control || '');
     touchEpisode(e.id, { control: CONTROL_MODES.includes(mode) ? mode : null });
+    // «без контроля» на шаге до рендера — это просьба продолжать самим.
+    // Готовый файл (gate ready) не публикуем автоматически: там решает качество.
+    if (mode === 'auto' && e.status === 'review' && ['script', 'voice'].includes(String(e.gate || ''))) {
+      advanceEpisode(e.id);
+    }
     log({
       level: 'info', actor, action: 'episode.control', entityType: 'episode', entityId: e.id,
       message: mode ? `Режим ролика: ${CONTROL_LABELS[mode] || mode}` : 'Ролик наследует режим канала',
@@ -825,16 +823,24 @@ api.post('/episodes/:id/action', (req, res) => {
     log({ level: 'success', actor, action: 'episode.publish_now', entityType: 'episode', entityId: e.id, message: 'Публикация запущена вручную сейчас' });
   } else if (action === 'pause') {
     dropJobs();
+    // gate сохраняем: после «продолжить» ролик вернётся на тот же шаг, а не
+    // начнёт публикацию без файла
     touchEpisode(e.id, { status: 'paused', autopilot: 0 });
     log({ level: 'warn', actor, action: 'episode.paused', entityType: 'episode', entityId: e.id, message: 'Ролик снят с конвейера (пауза)' });
   } else if (action === 'resume') {
+    if (e.gate && !e.video_path) {
+      // ролик стоял на шаге — продолжаем именно шаг, публиковать ещё нечего
+      touchEpisode(e.id, { autopilot: 1 });
+      advanceEpisode(e.id);
+      return res.json({ ok: true, episode: episodeRow(db.prepare('SELECT * FROM episodes WHERE id = ?').get(e.id)) });
+    }
     const scheduledAt = e.scheduled_at && new Date(e.scheduled_at) > new Date() ? e.scheduled_at : nextSlot(e.project_id);
-    touchEpisode(e.id, { status: 'scheduled', autopilot: 1, scheduled_at: scheduledAt });
+    touchEpisode(e.id, { status: 'scheduled', autopilot: 1, scheduled_at: scheduledAt, gate: null });
     enqueue('episode.publish', { episodeId: e.id }, { delayMs: Math.max(1500, new Date(scheduledAt).getTime() - Date.now()), priority: 2 });
     log({ level: 'info', actor, action: 'episode.resumed', entityType: 'episode', entityId: e.id, message: 'Ролик возвращён в конвейер' });
   } else if (action === 'retry') {
     dropJobs();
-    touchEpisode(e.id, { status: 'queued', stage: 'idea', progress: 4, error: null, attempts: 0 });
+    touchEpisode(e.id, { status: 'queued', stage: 'idea', progress: 4, error: null, attempts: 0, gate: null });
     enqueue('episode.prepare', { episodeId: e.id }, { delayMs: 500, priority: 3 });
     log({ level: 'info', actor, action: 'episode.retry', entityType: 'episode', entityId: e.id, message: 'Повторный запуск конвейера для ролика' });
   } else if (action === 'reschedule') {
@@ -845,12 +851,53 @@ api.post('/episodes/:id/action', (req, res) => {
     enqueue('episode.publish', { episodeId: e.id }, { delayMs: Math.max(1000, new Date(at).getTime() - Date.now()), priority: 2 });
     log({ level: 'info', actor, action: 'episode.rescheduled', entityType: 'episode', entityId: e.id, message: `Время публикации изменено`, meta: { at } });
   } else if (action === 'duplicate') {
-    const copy = createEpisode({ projectId: e.project_id, ideaId: null, scriptId: e.script_id, scheduledAt: nextSlot(e.project_id), title: `${e.title} (v2)` });
-    return res.json({ ok: true, episode: episodeRow(copy) });
+    const copy = createEpisode({
+      projectId: e.project_id, ideaId: null, scriptId: e.script_id, accountId: e.account_id || null,
+      scheduledAt: nextSlot(e.project_id), title: `${e.title} (v2)`,
+    });
+    // копия наследует режим ролика: дубликат пошагового ролика тоже пошаговый
+    if (e.control) touchEpisode(copy.id, { control: e.control });
+    return res.json({ ok: true, episode: episodeRow(db.prepare('SELECT * FROM episodes WHERE id = ?').get(copy.id)) });
   } else {
     return res.status(400).json({ error: 'unknown_action', message: `Неизвестное действие: ${action}` });
   }
   res.json({ ok: true, episode: episodeRow(db.prepare('SELECT * FROM episodes WHERE id = ?').get(e.id)) });
+});
+
+// Массовое одобрение шага: у 50 каналов в пошаговом режиме за ночь набегает
+// десяток сценариев, и кликать каждый — работа для робота, а не для человека.
+api.post('/episodes/bulk', (req, res) => {
+  const action = String(req.body?.action || 'approve');
+  if (action !== 'approve') {
+    return res.status(400).json({ error: 'validation', message: 'Поддерживается только action=approve' });
+  }
+  const gate = ['script', 'voice', 'ready'].includes(String(req.body?.gate || '')) ? String(req.body.gate) : null;
+  const limit = clamp(num(req.body?.limit, 25), 1, 50);
+  const ids = Array.isArray(req.body?.ids) ? req.body.ids.map(String).slice(0, limit) : null;
+
+  let rows;
+  if (ids?.length) {
+    rows = db.prepare(`SELECT * FROM episodes WHERE status = 'review' AND id IN (${ids.map(() => '?').join(',')})`)
+      .all(...ids);
+  } else {
+    rows = db.prepare(`SELECT * FROM episodes WHERE status = 'review'${gate ? ' AND gate = ?' : ' AND gate IS NOT NULL'}
+      ORDER BY created_at ASC LIMIT ?`).all(...(gate ? [gate, limit] : [limit]));
+  }
+
+  const done = [];
+  for (const row of rows) {
+    // перед публикацией проверяем то же, что и одиночное одобрение: без файла
+    // в расписание не ставим, такой ролик продолжает конвейер
+    advanceEpisode(row.id);
+    done.push(row.id);
+  }
+  log({
+    level: 'success', actor: 'user', action: 'episode.bulk_approve', entityType: 'episode',
+    message: `Одобрено шагов: ${done.length}${gate ? ` (${GATE_LABELS[gate] || gate})` : ''}`,
+    meta: { gate, count: done.length },
+  });
+  const episodes = done.map((id) => episodeRow(db.prepare('SELECT * FROM episodes WHERE id = ?').get(id)));
+  res.json({ done: done.length, skipped: rows.length - done.length, episodes });
 });
 
 // Удаление ролика удаляет и его файлы. Раньше mp4, две обложки и озвучка

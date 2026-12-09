@@ -81,6 +81,11 @@ export function digestData({ hours = 24 } = {}) {
       FROM publications WHERE status = 'published' AND published_at >= ?`).get(since);
   const scheduled = db.prepare("SELECT COUNT(*) n FROM episodes WHERE status = 'scheduled'").get().n;
   const review = db.prepare("SELECT COUNT(*) n FROM episodes WHERE status = 'review'").get().n;
+  // разбивка ожидания по шагам: «на проверке: 8» ничего не говорит о том,
+  // что именно нужно сделать — одобрить текст, послушать голос или выпустить
+  const gateRows = db.prepare("SELECT gate, COUNT(*) n FROM episodes WHERE status = 'review' AND gate IS NOT NULL GROUP BY gate").all();
+  const gates = { script: 0, voice: 0, ready: 0 };
+  for (const row of gateRows) if (row.gate in gates) gates[row.gate] = Number(row.n) || 0;
   const failedJobs = db.prepare("SELECT COUNT(*) n FROM jobs WHERE status = 'dead' AND updated_at >= ?").get(since).n;
   const publishedSeries = db.prepare("SELECT COUNT(*) n FROM series_episodes WHERE stage = 'published' AND updated_at >= ?").get(since).n;
 
@@ -104,6 +109,8 @@ export function digestData({ hours = 24 } = {}) {
     seriesPublished: publishedSeries,
     scheduled,
     review,
+    gates,
+    waiting: gates.script + gates.voice + gates.ready,
     failedJobs,
     campaignRevenue: money / 100,
     conversions: convs.n,
@@ -124,6 +131,13 @@ export function digestText(data = digestData()) {
     `Деньги: ${rub(total)} (кампании ${rub(data.campaignRevenue)}, продажи ${rub(data.conversionRevenue)})`,
     `В расписании: ${data.scheduled} · на проверке: ${data.review}`,
   ];
+  if (data.waiting) {
+    const parts = [];
+    if (data.gates.script) parts.push(`сценарии: ${data.gates.script}`);
+    if (data.gates.voice) parts.push(`озвучка: ${data.gates.voice}`);
+    if (data.gates.ready) parts.push(`публикация: ${data.gates.ready}`);
+    lines.push(`Ждут вашего шага: ${parts.join(' · ')}`);
+  }
   if (data.failedJobs) lines.push(`⚠️ Упало задач: ${data.failedJobs}`);
   if (data.blockers.length) lines.push(`⛔️ Мешает заработать: ${esc(data.blockers.join('; '))}`);
   if (data.deadJobs.length) {

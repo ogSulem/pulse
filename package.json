@@ -16,7 +16,8 @@
     "seed": "node server/src/seed/reset.js",
     "smoke": "node server/scripts/smoke.mjs",
     "test:ai": "node server/scripts/test-ai.mjs",
-    "backup": "node server/scripts/backup.mjs"
+    "backup": "node server/scripts/backup.mjs",
+    "audit:api": "node server/scripts/audit-api.mjs"
   },
   "engines": {
     "node": ">=20.11"

@@ -887,6 +887,13 @@ export function contentPlan({ days = 7, projectId = null } = {}) {
     const date = new Date(today.getTime() + d * DAY);
     byDate.set(date.toISOString().slice(0, 10), { date: date.toISOString().slice(0, 10), weekday: WEEKDAYS[date.getDay()], slots: [] });
   }
+  // лучшие часы считаются по истории публикаций и стоят ~30 мс на платформу.
+  // Раньше они пересчитывались на каждый слот недели: «План» открывался секунду.
+  const hoursCache = new Map();
+  const hoursFor = (platform) => {
+    if (!hoursCache.has(platform)) hoursCache.set(platform, bestHours(platform, 4));
+    return hoursCache.get(platform);
+  };
   const perPlatform = { reels: 0, tiktok: 0, youtube: 0 };
   let expectedViews = 0;
   let expectedRevenue = 0;
@@ -922,7 +929,7 @@ export function contentPlan({ days = 7, projectId = null } = {}) {
         // не больше постов в день, чем разрешает квота аккаунта
         const perDay = platform === 'youtube' ? 1 : Math.min(2, num(acc.daily_limit, 2));
         for (let k = 0; k < perDay; k++) {
-          const hours = bestHours(platform, 4);
+          const hours = hoursFor(platform);
           const hour = hours[(d + k + brandIndex) % Math.max(1, hours.length)]?.hour ?? 12;
           const idea = ideas[cursor % Math.max(1, ideas.length)] || { title: project.niche, hook: '', format: project.format };
           cursor += 1;

@@ -163,6 +163,7 @@ curl -s http://localhost:8080/api/pipeline/status -H "Authorization: Bearer $TOK
 | POST | `/episodes` | создать вручную (`projectId`, `accountId`, `topic`, `control`) |
 | PATCH | `/episodes/{id}` | title, description, hashtags, scenes, scheduled_at, autopilot |
 | POST | `/episodes/{id}/action` | `approve`, `run_step`, `revise`, `set_control`, `publish_now`, `pause`, `resume`, `retry`, `reschedule`, `duplicate` |
+| POST | `/episodes/bulk` | массовое одобрение шага: `{"action":"approve","gate":"script","limit":25}` |
 | DELETE | `/episodes/{id}` | удалить и снять задачи |
 
 ```bash
@@ -188,6 +189,16 @@ curl -s -X POST http://localhost:8080/api/episodes/ep_2a91…/action \
 # -d '{"action":"revise"}'
 # режим контроля только для этого ролика (пустая строка — наследовать канал)
 # -d '{"action":"set_control","control":"steps"}'
+```
+
+Массовое одобрение берёт ролики в статусе `review` с указанным `gate`
+(или `ids`), максимум 50 за вызов, и возвращает `{ done, skipped, episodes }`.
+Без `ids` порядок — от старых к новым, чтобы ночная партия разбиралась сверху.
+
+```bash
+curl -s -X POST http://localhost:8080/api/episodes/bulk \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"action":"approve","gate":"script","limit":25}'
 ```
 
 `GET /episodes/{id}` отдаёт состояние контроля: `gate` — на каком шаге ждёт
