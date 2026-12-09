@@ -335,6 +335,28 @@ try {
   ok('гейт не обходится', 'resume продолжает шаг, публикатор не берёт ролик с гейтом');
 } catch (err) { fail('гейт не обходится', err); }
 
+// ── повтор после ошибки не стирает правки сценария ──────────────────────────
+try {
+  const { retryEpisode } = await import('../src/engine/pipeline.js');
+  const { db, nowIso } = await import('../src/core/db.js');
+  const project = db.prepare('SELECT * FROM projects LIMIT 1').get();
+  const id = 'ep_smoke_retry';
+  const scenes = JSON.stringify([{ n: 1, text: 'отредактированный вручную текст, который нельзя потерять' }]);
+  db.prepare(`INSERT INTO episodes (id, project_id, title, scenes, status, stage, progress, risk, attempts,
+      autopilot, error, created_at, updated_at)
+    VALUES (?, ?, 'smoke: повтор', ?, 'failed', 'edit', 78, 10, 1, 0, 'ffmpeg упал', ?, ?)`)
+    .run(id, project.id, scenes, nowIso(), nowIso());
+  const row = retryEpisode(id);
+  if (row.status !== 'generating') throw new Error(`статус после повтора: ${row.status}`);
+  if (!String(row.scenes).includes('нельзя потерять')) throw new Error('правки сценария потеряны');
+  if (row.error) throw new Error('ошибка не сброшена');
+  const job = db.prepare("SELECT payload FROM jobs WHERE payload LIKE ? AND status = 'pending'").get(`%${id}%`);
+  if (!String(job?.payload || '').includes('"step":"edit"')) throw new Error('повтор не с шага монтажа');
+  db.prepare('DELETE FROM jobs WHERE payload LIKE ?').run(`%${id}%`);
+  db.prepare('DELETE FROM episodes WHERE id = ?').run(id);
+  ok('повтор не теряет правки', 'сценарий сохранён, повтор с шага, где упал');
+} catch (err) { fail('повтор не теряет правки', err); }
+
 // ── переписывание сценария стирает всё, что считалось по старому тексту ─────
 try {
   const { db, nowIso } = await import('../src/core/db.js');

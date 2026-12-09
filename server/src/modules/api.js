@@ -7,7 +7,7 @@ import { uid, parseJson, clamp, num, slugify, addDays, addMinutes, fmtNum } from
 import { FORMAT_LABELS, FORMATS, generateIdeas, hashtagsFor, coverSvg, nicheFor, riskScore, NICHES_LIST } from '../engine/brain.js';
 import {
   createEpisode, nextSlot, nextSlotPlan, pickAccount, platformQuota, collectAnalytics, sweepDueEpisodes,
-  recoverEpisodeStates, touchEpisode, advanceEpisode, resolveControl, reviseEpisode, CONTROL_MODES,
+  recoverEpisodeStates, touchEpisode, advanceEpisode, resolveControl, reviseEpisode, retryEpisode, CONTROL_MODES,
 } from '../engine/pipeline.js';
 import { scheduleInsights, bestHours, planSlot, upcomingSlots, localParts } from '../engine/schedule.js';
 import { forecastEpisode, projectHealth, autopilotPolicy, rankEpisodes, recalculateAccountQuality } from '../engine/forecast.js';
@@ -839,10 +839,8 @@ api.post('/episodes/:id/action', (req, res) => {
     enqueue('episode.publish', { episodeId: e.id }, { delayMs: Math.max(1500, new Date(scheduledAt).getTime() - Date.now()), priority: 2 });
     log({ level: 'info', actor, action: 'episode.resumed', entityType: 'episode', entityId: e.id, message: 'Ролик возвращён в конвейер' });
   } else if (action === 'retry') {
-    dropJobs();
-    touchEpisode(e.id, { status: 'queued', stage: 'idea', progress: 4, error: null, attempts: 0, gate: null });
-    enqueue('episode.prepare', { episodeId: e.id }, { delayMs: 500, priority: 3 });
-    log({ level: 'info', actor, action: 'episode.retry', entityType: 'episode', entityId: e.id, message: 'Повторный запуск конвейера для ролика' });
+    retryEpisode(e.id);
+    return res.json({ ok: true, episode: episodeRow(db.prepare('SELECT * FROM episodes WHERE id = ?').get(e.id)) });
   } else if (action === 'reschedule') {
     const at = req.body?.scheduledAt;
     if (!at) return res.status(400).json({ error: 'validation', message: 'scheduledAt обязателен' });

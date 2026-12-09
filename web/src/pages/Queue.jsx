@@ -28,6 +28,7 @@ export default function Queue({ onLaunch }) {
   const [loading, setLoading] = useState(true);
   const [selected, setSelected] = useState(null);
   const [query, setQuery] = useState('');
+  const [bulkBusy, setBulkBusy] = useState(false);
 
   // light=1 — карточки вместо полных записей (сценарий и креатив не нужны в
   // списке, они приходят при открытии ролика). Трафик меньше в разы.
@@ -93,6 +94,25 @@ export default function Queue({ onLaunch }) {
               <option value="all">Все проекты</option>
               {data.projects.map((p) => <option key={p.id} value={p.id}>{p.name}</option>)}
             </select>
+            {/* массовое одобрение: в пошаговом режиме сценарии копятся за ночь */}
+            {(() => {
+              const n = episodes.filter((x) => x.status === 'review' && x.gate === 'script').length;
+              if (!n) return null;
+              return (
+                <button className="btn btn-soft btn-sm" disabled={bulkBusy} title="Одобрить все сценарии на этом экране"
+                  onClick={async () => {
+                    setBulkBusy(true);
+                    try {
+                      const r = await api.bulkApprove({ action: 'approve', gate: 'script', limit: 25 });
+                      toast.push({ tone: 'success', title: `Одобрено сценариев: ${r.done}`, text: 'Дальше озвучка и монтаж пойдут сами' });
+                      load(); refreshLight();
+                    } catch (err) { toast.push({ tone: 'error', title: 'Не получилось', text: err.message }); }
+                    finally { setBulkBusy(false); }
+                  }}>
+                  <Icon name="check" size={13} />Сценарии ({n})
+                </button>
+              );
+            })()}
             <button className="btn btn-primary btn-sm" onClick={onLaunch}><Icon name="plus" size={14} />Новые ролики</button>
           </div>
         </div>
