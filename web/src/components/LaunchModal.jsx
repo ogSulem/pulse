@@ -11,6 +11,7 @@ export default function LaunchModal({ open, onClose, onDone, projectId: preset }
   const [projectId, setProjectId] = useState(preset || '');
   const [count, setCount] = useState(3);
   const [startIn, setStartIn] = useState(3);
+  const [control, setControl] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
 
@@ -28,7 +29,7 @@ export default function LaunchModal({ open, onClose, onDone, projectId: preset }
     if (!chosenId) { setError('Выберите проект'); return; }
     setBusy(true); setError('');
     try {
-      const res = await api.runPipeline({ projectId: chosenId, count, startInMinutes: startIn });
+      const res = await api.runPipeline({ projectId: chosenId, count, startInMinutes: startIn, control: control || undefined });
       toast.push({ tone: 'success', title: `Конвейер запущен`, text: `${res.started} ${res.started === 1 ? 'ролик' : 'ролика'} в очереди. Первый выйдет примерно через ${startIn} мин.` });
       onDone?.();
       onClose();
@@ -71,6 +72,17 @@ export default function LaunchModal({ open, onClose, onDone, projectId: preset }
 
         <Field label={`Сколько роликов подготовить${count ? `: ${count}` : ''}`} hint="Pulse распределит их по свободным слотам и аккаунтам">
           <input type="range" min="1" max="8" value={count} onChange={(e) => setCount(Number(e.target.value))} />
+        </Field>
+
+        <Field label="Контроль на шагах"
+          hint="Можно изменить позже — для всей партии или для отдельного ролика">
+          <select className="select" value={control} onChange={(e) => setControl(e.target.value)}>
+            <option value="">как настроено у канала</option>
+            <option value="auto">без контроля — публикуется само</option>
+            <option value="review">проверка перед публикацией</option>
+            <option value="steps">пошагово — стоп после сценария и озвучки</option>
+            <option value="manual">вручную — каждый шаг по команде</option>
+          </select>
         </Field>
 
         <Field label="Первый ролик выйдет" hint="Дальше — по расписанию проекта, с паузами между публикациями">

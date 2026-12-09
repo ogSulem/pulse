@@ -98,6 +98,12 @@ function ChannelCard({ item, onOpen }) {
           {item.voice?.id && <span className="mini-chip" title={item.voice.label}>{item.voice.gender === 'f' ? '♀' : '♂'} {item.voice.id.replace(/^ru-|^en-/, '')}</span>}
           {palette && <span className="mini-chip style" title={`палитра ${item.style.palette}`}>{palette}</span>}
           {item.inWork > 0 && <span className="mini-chip">{item.inWork} в работе</span>}
+          {/* режим ведения: у 50 каналов он разный, и это видно без открытия досье */}
+          {item.control && item.control !== 'auto' && (
+            <span className="mini-chip" title={`контроль: ${item.controlLabel}`}>
+              <Icon name="shield" size={9} /> {item.control === 'steps' ? 'пошагово' : item.control === 'manual' ? 'вручную' : 'проверка'}
+            </span>
+          )}
         </span>
       </div>
     </button>
@@ -148,6 +154,8 @@ export default function Desk() {
         ypp_tier: out.profile.ypp?.tier || '',
         strikes: out.profile.ypp?.strikes || 0,
         topic: out.profile.topic || '',
+        control_mode: out.profile.control || '',
+        persona: out.profile.persona || {},
       });
     } catch (err) {
       toast.push({ tone: 'error', title: 'Досье не открылось', text: err.message });
@@ -281,6 +289,66 @@ export default function Desk() {
                 <Sparkline values={dossier.history.map((h) => h.followers)} />
               </div>
             )}
+
+            <section>
+              <div className="section-title"><h3>Контроль генерации</h3></div>
+              <p className="muted small-text">
+                Сколько решений канала вы берёте на себя. Режим действует на все новые ролики канала;
+                отдельный ролик можно перевести в другой режим в его карточке.
+              </p>
+              <Segmented
+                size="sm"
+                value={form.control_mode || ''}
+                onChange={(control_mode) => setForm({ ...form, control_mode })}
+                options={[
+                  { value: '', label: 'как в настройках' },
+                  { value: 'auto', label: 'без контроля' },
+                  { value: 'review', label: 'проверка' },
+                  { value: 'steps', label: 'пошагово' },
+                  { value: 'manual', label: 'вручную' },
+                ]}
+              />
+              <p className="field-hint">
+                {form.control_mode === 'auto' && 'Идея → сценарий → озвучка → монтаж → публикация идут сами. Останавливают только страховки: правила площадки, риск, вирусный скор.'}
+                {form.control_mode === 'review' && 'Ролик собирается сам и ждёт вашего «опубликовать». Это разумный режим для нового канала и спорных тем.'}
+                {form.control_mode === 'steps' && 'Остановка после сценария и после озвучки: можно переписать текст или сменить голос до того, как потрачено время на монтаж.'}
+                {form.control_mode === 'manual' && 'Ни один шаг не начинается без команды. Для ручной работы и обучения собственного стиля.'}
+                {!form.control_mode && 'Наследует режим проекта, затем глобальную настройку в разделе «Настройки».'}
+              </p>
+            </section>
+
+            <section>
+              <div className="section-title"><h3>Характер канала</h3></div>
+              <p className="muted small-text">
+                Персона уходит в каждый запрос к модели: тон, обращение, фирменная фраза и запреты.
+                Два канала одного бренда с разными персонами не выдают одинаковые тексты.
+              </p>
+              <div className="row" style={{ marginTop: 4, gap: 10, flexWrap: 'wrap' }}>
+                <Field label="Тон" hint="например: ироничный эксперт, спокойный документалист">
+                  <input className="input" value={form.persona?.tone || ''} placeholder="спокойный, по делу"
+                    onChange={(e) => setForm({ ...form, persona: { ...(form.persona || {}), tone: e.target.value } })} />
+                </Field>
+                <Field label="Обращение">
+                  <select className="select" value={form.persona?.address || ''}
+                    onChange={(e) => setForm({ ...form, persona: { ...(form.persona || {}), address: e.target.value } })}>
+                    <option value="">как получится</option>
+                    <option value="ты">на «ты»</option>
+                    <option value="вы">на «вы»</option>
+                    <option value="без обращения">без обращения</option>
+                  </select>
+                </Field>
+              </div>
+              <div className="row" style={{ marginTop: 10, gap: 10, flexWrap: 'wrap' }}>
+                <Field label="Фирменная фраза" hint="подпись канала в концовке ролика">
+                  <input className="input" value={form.persona?.signature || ''} placeholder="«Проверяем на себе»"
+                    onChange={(e) => setForm({ ...form, persona: { ...(form.persona || {}), signature: e.target.value } })} />
+                </Field>
+                <Field label="Чего избегать" hint="темы, слова, приёмы">
+                  <input className="input" value={form.persona?.avoid || ''} placeholder="политика, чернуха, кликбейт"
+                    onChange={(e) => setForm({ ...form, persona: { ...(form.persona || {}), avoid: e.target.value } })} />
+                </Field>
+              </div>
+            </section>
 
             <section>
               <div className="section-title"><h3>Голос канала</h3></div>

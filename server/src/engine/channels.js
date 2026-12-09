@@ -132,6 +132,8 @@ export function accountProfile(account) {
     goals: { subscribers: num(row.goal_subscribers, 0), viewsMonth: num(row.goal_views_month, 0) },
     limits: { dailyLimit: num(row.daily_limit, 3), minGapMin: num(row.min_gap_min, 90), window: `${row.window_start || '09:00'}–${row.window_end || '23:00'}`, timezone: row.timezone || 'Europe/Moscow' },
     ypp: { tier: row.ypp_tier || '', since: row.ypp_since || null, strikes: num(row.strikes, 0) },
+    // режим ведения: auto | review | steps | manual, '' = как в настройках
+    control: row.control_mode || '',
     project,
   };
 }
@@ -166,6 +168,10 @@ export function updateChannel(accountId, patch = {}) {
   }
   if ('strikes' in patch) push('strikes = ?', clamp(Math.round(num(patch.strikes, 0)), 0, 3));
   if ('notes' in patch) push('notes = ?', String(patch.notes || '').slice(0, 1000));
+  if ('control_mode' in patch) {
+    const mode = String(patch.control_mode || '');
+    push('control_mode = ?', ['auto', 'review', 'steps', 'manual'].includes(mode) ? mode : null);
+  }
 
   if (!sets.length) return accountProfile(row);
   push('updated_at = ?', nowIso());
@@ -245,6 +251,8 @@ export function desk({ projectId = null, platform = null, status = null, search 
       status: a.status,
       topic: profile.topic,
       language: profile.language,
+      control: profile.control || '',
+      controlLabel: { auto: 'автоматически', review: 'с одобрением', steps: 'пошагово', manual: 'вручную' }[profile.control] || 'как в настройках',
       voice: profile.voice,
       style: profile.style,
       followers: num(a.followers, 0),

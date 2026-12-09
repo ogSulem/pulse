@@ -508,6 +508,10 @@ function ensureColumns() {
       // (0 = уникально, 100 = почти копия своего же прошлого ролика)
       originality: 'REAL DEFAULT 0',
       originality_meta: "TEXT DEFAULT '{}'",
+      // пошаговый режим: на каком шаге ролик ждёт человека
+      // (script | voice | ready | publish) и чем управляется этот ролик
+      gate: 'TEXT',
+      control: 'TEXT',
       video_path: 'TEXT',
       video_bytes: 'INTEGER DEFAULT 0',
       render_ms: 'INTEGER DEFAULT 0',
@@ -564,6 +568,10 @@ function ensureColumns() {
       ypp_tier: "TEXT DEFAULT ''",
       ypp_since: 'TEXT',
       strikes: 'INTEGER DEFAULT 0',
+      // режим ведения канала: auto (без контроля) | review (перед публикацией)
+      // | steps (одобрение после каждого этапа) | manual (каждый шаг вручную).
+      // NULL — наследовать режим проекта, затем глобальную настройку.
+      control_mode: 'TEXT',
     },
     publications: {
       cover_path: 'TEXT',
@@ -575,6 +583,8 @@ function ensureColumns() {
       publish_id: 'TEXT',
     },
     projects: {
+      // режим по умолчанию для всех роликов проекта (канал может переопределить)
+      control_mode: 'TEXT',
       ai_generated: 'INTEGER DEFAULT 1',
     },
 
@@ -711,6 +721,9 @@ export const settingsDefaults = {
   clip_hook_sec: '4',             // сколько секунд держим крупный заголовок в начале
 
   // ── каналы: оригинальность и пороги монетизации ──────────────────────────
+  // ── контроль генерации ───────────────────────────────────────────────────
+  control_mode: 'auto',           // auto | review | steps | manual (по умолчанию)
+  cross_channel_warn: '0.55',     // сходство с роликами других каналов портфеля
   originality_warn: '0.5',        // сходство текста с прежними роликами канала, с которого предупреждаем
   originality_block: '0.72',      // ...и с которого ролик уходит на ручную проверку
   ypp_rules_date: '2027-02-01',   // с этой даты новые заявки в YPP считаются по двойным порогам

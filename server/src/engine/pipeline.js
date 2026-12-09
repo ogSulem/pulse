@@ -36,6 +36,87 @@ const getProject = (id) => db.prepare('SELECT * FROM projects WHERE id = ?').get
 const getEpisode = (id) => db.prepare('SELECT * FROM episodes WHERE id = ?').get(id);
 const getProduct = (id) => (id ? db.prepare('SELECT * FROM products WHERE id = ?').get(id) : null);
 
+// ── Режим контроля ──────────────────────────────────────────────────────────
+// Четыре режима, чтобы владелец сам выбирал степень доверия к автопилоту:
+//   auto   — ролик идёт от идеи до публикации сам (только страховки качества);
+//   review — сам доходит до готового файла и ждёт одобрения публикации;
+//   steps  — останавливается после сценария и после озвучки, каждый раз ждёт;
+//   manual — не делает ни шага без команды: сценарий, озвучка, рендер, публикация.
+// Режим ищется от частного к общему: ролик → канал → проект → настройка.
+export const CONTROL_MODES = ['auto', 'review', 'steps', 'manual'];
+
+export function resolveControl(episode) {
+  if (!episode) return 'auto';
+  const own = String(episode.control || '').trim();
+  if (CONTROL_MODES.includes(own)) return own;
+  if (episode.account_id) {
+    const account = db.prepare('SELECT control_mode FROM accounts WHERE id = ?').get(episode.account_id);
+    if (CONTROL_MODES.includes(String(account?.control_mode || ''))) return account.control_mode;
+  }
+  if (episode.project_id) {
+    const project = db.prepare('SELECT control_mode FROM projects WHERE id = ?').get(episode.project_id);
+    if (CONTROL_MODES.includes(String(project?.control_mode || ''))) return project.control_mode;
+  }
+  const global = String(getSettings().control_mode || 'auto');
+  return CONTROL_MODES.includes(global) ? global : 'auto';
+}
+
+/** Останавливает ролик на шаге и объясняет, чего он ждёт. */
+export function pauseEpisode(episodeId, { gate, message, reason = null }) {
+  const patch = { status: 'review', gate, error: reason };
+  touchEpisode(episodeId, patch);
+  log({
+    level: 'info', actor: 'engine', action: 'episode.gate', entityType: 'episode', entityId: episodeId,
+    message, meta: { gate },
+  });
+  return getEpisode(episodeId);
+}
+
+/**
+ * Продолжает ролик с того шага, где он остановился. Один вход для кнопок
+ * «Одобрить», «Следующий шаг» и ручного запуска: поведение одинаковое.
+ */
+export function advanceEpisode(episodeId, { to = null, scheduleAt = null } = {}) {
+  const episode = getEpisode(episodeId);
+  if (!episode) return null;
+  const gate = episode.gate || null;
+  const target = to || ({ script: 'voice', voice: 'render', ready: 'publish', publish: 'publish' }[gate] || null);
+  if (!target) return episode;
+
+  const resume = (patch) => {
+    const next = touchEpisode(episodeId, { ...patch, status: 'generating', gate: null, error: null });
+    return next;
+  };
+
+  if (target === 'script') {
+    resume({ stage: 'idea', progress: STAGE_PROGRESS.idea, attempts: 0 });
+    enqueue('episode.prepare', { episodeId }, { delayMs: 400, priority: 3, dedupeKey: `prepare:${episodeId}` });
+    return getEpisode(episodeId);
+  }
+  if (target === 'voice') {
+    resume({});
+    enqueue('episode.render', { episodeId, step: 'voice' }, { delayMs: 400, priority: 4, dedupeKey: `render:${episodeId}:voice` });
+    return getEpisode(episodeId);
+  }
+  if (target === 'render') {
+    resume({});
+    // «собрать видео» с нуля — это сначала озвучка; дальше по факту этапа
+    const step = ['idea', 'script'].includes(episode.stage) ? 'voice'
+      : episode.stage === 'voice' ? 'footage' : 'edit';
+    enqueue('episode.render', { episodeId, step }, { delayMs: 400, priority: 4, dedupeKey: `render:${episodeId}:${step}` });
+    return getEpisode(episodeId);
+  }
+  // публикация: расписание то же, что у автопилота
+  const at = scheduleAt || episode.scheduled_at || nextSlot(episode.project_id);
+  touchEpisode(episodeId, { status: 'scheduled', scheduled_at: at, gate: null, error: null });
+  enqueue('episode.publish', { episodeId }, { delayMs: Math.max(1500, new Date(at).getTime() - Date.now()), priority: 2 });
+  log({
+    level: 'success', actor: 'user', action: 'episode.approved', entityType: 'episode', entityId: episodeId,
+    message: 'Ролик одобрен и поставлен в расписание', meta: { scheduledAt: at },
+  });
+  return getEpisode(episodeId);
+}
+
 export function touchEpisode(id, patch) {
   const fields = { ...patch, updated_at: nowIso() };
   const keys = Object.keys(fields);
@@ -99,8 +180,24 @@ export function createEpisode({ projectId, ideaId = null, scriptId = null, produ
     });
 
   if (ideaId) db.prepare("UPDATE ideas SET status = 'used' WHERE id = ?").run(ideaId);
-  log({ level: 'info', actor: 'user', action: 'episode.created', entityType: 'episode', entityId: id, message: `Эпизод «${resolvedTitle}» поставлен в очередь`, meta: { projectId } });
-  if (!prepared) enqueue('episode.prepare', { episodeId: id }, { delayMs: 600, priority: 3 });
+  const created = getEpisode(id);
+  const control = resolveControl(created);
+  log({
+    level: 'info', actor: 'user', action: 'episode.created', entityType: 'episode', entityId: id,
+    message: `Эпизод «${resolvedTitle}» поставлен в очередь (${control === 'manual' ? 'вручную' : control})`,
+    meta: { projectId, control },
+  });
+  if (prepared) return created;
+  // ручной режим не делает даже первого шага: владелец сам решает, когда писать сценарий
+  if (control === 'manual') {
+    touchEpisode(id, { status: 'review', gate: 'script', progress: 4 });
+    log({
+      level: 'info', actor: 'engine', action: 'episode.gate', entityType: 'episode', entityId: id,
+      message: 'Ручной режим: ждёт команды на сценарий', meta: { gate: 'script' },
+    });
+    return getEpisode(id);
+  }
+  enqueue('episode.prepare', { episodeId: id }, { delayMs: 600, priority: 3 });
   return getEpisode(id);
 }
 
@@ -152,7 +249,10 @@ registerHandler('episode.prepare', async ({ episodeId }) => {
         const enriched = await enrichPackage(pack.best, {
           // «не повторяй»: модель видит последние хуки этого канала и не
           // переписывает один и тот же ролик другими словами
-          avoid: recentHooks({ accountId: episode.account_id, projectId: episode.project_id }),
+          avoid: [
+            ...recentHooks({ accountId: episode.account_id, projectId: episode.project_id }),
+            ...siblingHooks({ projectId: episode.project_id, accountId: episode.account_id }),
+          ],
           project,
           idea: idea || { title: episode.title, format: episode.format },
           product: chosenProduct,
@@ -253,6 +353,13 @@ registerHandler('episode.prepare', async ({ episodeId }) => {
         meta: { score: originality.score, against: originality.best },
       });
     }
+    if (originality?.cross?.level === 'warn') {
+      log({
+        level: 'warn', actor: 'originality', action: 'episode.cross_channel', entityType: 'episode', entityId: episodeId,
+        message: `Похожий ролик уже выходил${originality.cross.handle ? ` на @${originality.cross.handle}` : ' на другом канале портфеля'}: ${Math.round(originality.cross.score * 100)}%`,
+        meta: { cross: originality.cross },
+      });
+    }
   } catch (err) {
     log({ level: 'warn', actor: 'originality', action: 'episode.check_failed', entityType: 'episode', entityId: episodeId, message: String(err.message || err).slice(0, 160) });
   }
@@ -260,6 +367,15 @@ registerHandler('episode.prepare', async ({ episodeId }) => {
 
   if (Number(settings.risk_threshold) <= risk) {
     log({ level: 'warn', actor: 'engine', action: 'episode.risk', entityType: 'episode', entityId: episodeId, message: `Риск ${risk}/100 — эпизод уйдёт на ручную проверку`, meta: { risk } });
+  }
+  // пошаговый режим: сценарий показан — дальше только по одобрению
+  const control = resolveControl(episode);
+  if (control === 'steps' || control === 'manual') {
+    pauseEpisode(episodeId, {
+      gate: 'script',
+      message: control === 'manual' ? 'Сценарий готов — следующий шаг по команде' : 'Сценарий готов и ждёт одобрения (пошаговый режим)',
+    });
+    return;
   }
   enqueue('episode.render', { episodeId, step: 'voice' }, { delayMs: 1400, priority: 4, dedupeKey: `render:${episodeId}:voice` });
 });
@@ -294,6 +410,16 @@ registerHandler('episode.render', async ({ episodeId, step }, job) => {
         demo: audio.provider === 'demo',
       });
       log({ level: 'info', actor: 'provider.tts', action: 'episode.voice', entityType: 'episode', entityId: episodeId, message: `Озвучка готова: ${audio.durationSec} с, провайдер ${audio.provider}`, meta: audio });
+      const voiceControl = resolveControl(episode);
+      if (voiceControl === 'steps' || voiceControl === 'manual') {
+        pauseEpisode(episodeId, {
+          gate: 'voice',
+          message: voiceControl === 'manual'
+            ? `Озвучка готова (${audio.durationSec} с) — рендер по команде`
+            : `Озвучка готова (${audio.durationSec} с) и ждёт одобрения рендера`,
+        });
+        return;
+      }
       enqueue('episode.render', { episodeId, step: 'footage' }, { delayMs: 1600, priority: 4, dedupeKey: `render:${episodeId}:footage` });
       return;
     }
@@ -445,7 +571,9 @@ registerHandler('episode.render', async ({ episodeId, step }, job) => {
     if (!compliance.ok) reasons.push(`блокирующих нарушений: ${compliance.blocking.length}`);
     if (viral.score < viralThreshold) reasons.push(`вирусный скор ${viral.score} < ${viralThreshold}`);
 
-    const autoOk = Number(settings.autopilot_global) === 1
+    const control = resolveControl(ready);
+    const autoOk = control === 'auto'
+      && Number(settings.autopilot_global) === 1
       && Number(ready.autopilot) === 1
       && Number(settings.manual_review) !== 1
       && ready.risk < Number(settings.risk_threshold)
@@ -454,10 +582,13 @@ registerHandler('episode.render', async ({ episodeId, step }, job) => {
       && Boolean(video);
 
     if (!autoOk) {
+      // готовый файл всегда получает явный gate: интерфейс должен показать,
+      // чего именно он ждёт — публикации, правки или решения по качеству
+      touchEpisode(episodeId, { gate: 'ready' });
       log({
         level: compliance.ok ? 'info' : 'warn',
         actor: 'engine', action: 'episode.review', entityType: 'episode', entityId: episodeId,
-        message: `Ролик готов, но ждёт проверки: ${reasons.join('; ') || 'автопилот выключен'}`,
+        message: `Ролик готов, но ждёт проверки: ${reasons.join('; ') || (control === 'auto' ? 'автопилот выключен' : 'выбран контрольный режим')}`,
         meta: { compliance: compliance.score, viral: viral.score, reasons },
       });
       return;
@@ -860,6 +991,22 @@ function buildCaption({ episode, project, product, platform, variant, hashtags }
     caption: `${firstLine} ${pick(['Проверяем короткую версию — суть в двух строках.', 'Короткий заход: только главное.', 'Альтернативный вариант без лишних слов.'])}`,
     hashtags: hashtagsFor(project || {}, platform, { tags: hashtags }, 6),
   }, platform, product);
+}
+
+/**
+ * Заголовки соседних каналов того же проекта. Один бренд на пяти каналах не
+ * должен выпускать одинаковые ролики: площадка видит в этом ферму.
+ */
+function siblingHooks({ projectId = null, accountId = null, limit = 4 } = {}) {
+  if (!projectId) return [];
+  const rows = db.prepare(`
+    SELECT e.title, a.handle FROM episodes e LEFT JOIN accounts a ON a.id = e.account_id
+     WHERE e.project_id = ? AND COALESCE(e.account_id, '') <> ?
+     ORDER BY e.created_at DESC LIMIT ?
+  `).all(projectId, accountId || '', limit);
+  return rows
+    .filter((r) => r.title)
+    .map((r) => `${r.title}${r.handle ? ` (канал @${r.handle})` : ''}`.slice(0, 120));
 }
 
 /** Последние заголовки и хуки канала — «не повторяй» для языковой модели. */

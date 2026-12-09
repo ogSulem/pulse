@@ -6,6 +6,10 @@ import { Badge, Progress, Empty, useToast } from '../components/ui.jsx';
 import EpisodeDrawer from '../components/EpisodeDrawer.jsx';
 import { fmt, dateTime, relative, STATUS_META, FORMAT_LABELS, plural } from '../lib/format.js';
 
+// Короткие подписи шага, на котором ролик ждёт человека: длинная фраза
+// ломает строку списка, а суть важна — «сценарий», «озвучка», «публикация».
+const GATE_SHORT = { script: 'сценарий', voice: 'озвучка', ready: 'публикация', publish: 'публикация' };
+
 const FILTERS = [
   { id: 'all', label: 'Все' },
   { id: 'active', label: 'В работе' },
@@ -55,7 +59,8 @@ export default function Queue({ onLaunch }) {
     ev.stopPropagation();
     try {
       await api.episodeAction(e.id, 'approve');
-      toast.push({ tone: 'success', title: 'Ролик подтверждён', text: 'Уйдёт в ближайший свободный слот' });
+      const next = GATE_SHORT[e.gate] === 'сценарий' ? 'Озвучка пошла' : GATE_SHORT[e.gate] === 'озвучка' ? 'Собираем видео' : 'Уйдёт в ближайший свободный слот';
+      toast.push({ tone: 'success', title: e.gate && e.gate !== 'ready' ? 'Шаг одобрен' : 'Ролик подтверждён', text: next });
       load(); refreshLight();
     } catch (err) {
       toast.push({ tone: 'error', title: 'Ошибка', text: err.message });
@@ -120,6 +125,11 @@ export default function Queue({ onLaunch }) {
                         <Icon name="sparkles" size={9} />{e.author.short || e.author.label}
                       </span>
                     )}
+                    {e.gate && (
+                      <Badge tone="warn" title={e.gateLabel || ''}>
+                        <Icon name="pause" size={9} /> {GATE_SHORT[e.gate] || 'проверка'}
+                      </Badge>
+                    )}
                     {e.campaign_name && <Badge tone="accent"><Icon name="megaphone" size={10} /> {e.campaign_brand || 'реклама'}</Badge>}
                     {e.compliance && !e.compliance.ok && <Badge tone="danger"><Icon name="shield" size={10} /> правила</Badge>}
                     {e.risk >= 55 && <Badge tone={e.risk >= 70 ? 'danger' : 'warn'}>риск {e.risk}</Badge>}
@@ -139,7 +149,8 @@ export default function Queue({ onLaunch }) {
                 </span>
                 <span className="row" style={{ gap: 4, justifyContent: 'flex-end' }}>
                   {e.status === 'review' && (
-                    <button className="btn btn-soft btn-sm" onClick={(ev) => quickApprove(e, ev)} title="Подтвердить">
+                    <button className="btn btn-soft btn-sm" onClick={(ev) => quickApprove(e, ev)}
+                      title={e.gate === 'script' ? 'Одобрить сценарий' : e.gate === 'voice' ? 'Одобрить озвучку' : 'Опубликовать'}>
                       <Icon name="check" size={13} />
                     </button>
                   )}
@@ -172,7 +183,7 @@ export default function Queue({ onLaunch }) {
                 <span className="muted" style={{ fontSize: 11 }}>
                   {key === 'queued' && 'ждёт обработчик, задача в очереди'}
                   {key === 'generating' && 'идут этапы: сценарий → озвучка → видео → монтаж'}
-                  {key === 'review' && 'нужно ваше подтверждение (риск или ручной режим)'}
+                  {key === 'review' && 'ждёт вашего решения: шаг пошагового режима, риск или проверка перед публикацией'}
                   {key === 'scheduled' && 'стоит в расписании, ждёт слот аккаунта'}
                   {key === 'published' && 'опубликован, метрики собираются'}
                   {key === 'failed' && 'исчерпаны попытки, смотрите ошибку'}

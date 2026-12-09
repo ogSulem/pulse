@@ -160,9 +160,9 @@ curl -s http://localhost:8080/api/pipeline/status -H "Authorization: Bearer $TOK
 |-------|------|-----------|
 | GET | `/episodes?status=active&projectId=&limit=` | список (`active` = queued+generating+review); `light=1` — карточки для лент |
 | GET | `/episodes/{id}` | ролик + публикации + события |
-| POST | `/episodes` | создать вручную |
+| POST | `/episodes` | создать вручную (`projectId`, `accountId`, `topic`, `control`) |
 | PATCH | `/episodes/{id}` | title, description, hashtags, scenes, scheduled_at, autopilot |
-| POST | `/episodes/{id}/action` | `approve`, `publish_now`, `pause`, `resume`, `retry`, `reschedule`, `duplicate` |
+| POST | `/episodes/{id}/action` | `approve`, `run_step`, `revise`, `set_control`, `publish_now`, `pause`, `resume`, `retry`, `reschedule`, `duplicate` |
 | DELETE | `/episodes/{id}` | удалить и снять задачи |
 
 ```bash
@@ -175,7 +175,26 @@ curl -s -X POST http://localhost:8080/api/episodes/ep_2a91…/action \
 curl -s -X POST http://localhost:8080/api/episodes/ep_2a91…/action \
   -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
   -d '{"action":"pause"}'
+
+# пошаговый режим: одобрить текущий шаг и идти дальше
+curl -s -X POST http://localhost:8080/api/episodes/ep_2a91…/action \
+  -H "Authorization: Bearer $TOKEN" -H 'Content-Type: application/json' \
+  -d '{"action":"approve"}'
+# одобрить и снять остановки для этого ролика
+# -d '{"action":"approve","auto":true}'
+# ручной запуск конкретного шага: script | voice | render | publish
+# -d '{"action":"run_step","step":"voice"}'
+# переписать сценарий заново, сохранив идею и канал
+# -d '{"action":"revise"}'
+# режим контроля только для этого ролика (пустая строка — наследовать канал)
+# -d '{"action":"set_control","control":"steps"}'
 ```
+
+`GET /episodes/{id}` отдаёт состояние контроля: `gate` — на каком шаге ждёт
+человек (`script`, `voice`, `ready`), `gateLabel` — готовая подпись,
+`control` — фактический режим (`auto`, `review`, `steps`, `manual`),
+`controlLabel` — его название. Режим ищется от частного к общему:
+ролик → канал → проект → `settings.control_mode`.
 
 ---
 

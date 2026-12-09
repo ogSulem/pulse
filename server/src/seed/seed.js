@@ -32,11 +32,11 @@ const PROJECTS = [
 // Портфель из трёх площадок: у каждого аккаунта своя роль и своя история роста.
 // followers — реальные подписчики на момент старта демо (дальше растут из факта).
 const ACCOUNTS = [
-  { platform: 'reels', handle: 'pulse.studio', display_name: 'Pulse Studio', status: 'healthy', daily_limit: 3, min_gap_min: 110, quality: 92, hue: 268, followers: 24800, project: 'pulse', topic: 'автоматизация контента и короткие видео', voice: 'ru-narrator', style: { preset: 'violet', pace: 'normal' }, goal_subscribers: 30000, goal_views_month: 900000 },
-  { platform: 'reels', handle: 'momentum.app', display_name: 'Momentum', status: 'healthy', daily_limit: 3, min_gap_min: 95, quality: 84, hue: 250, followers: 18400, project: 'momentum', topic: 'привычки и продуктивность', voice: 'ru-female', style: { preset: 'magenta', pace: 'calm' }, goal_subscribers: 25000, goal_views_month: 700000 },
-  { platform: 'reels', handle: 'fitflow.daily', display_name: 'FitFlow Daily', status: 'warmup', daily_limit: 2, min_gap_min: 140, quality: 71, hue: 300, followers: 6100, project: 'fitflow', topic: 'фитнес дома', voice: 'ru-dariya', style: { preset: 'amber', pace: 'brisk' }, goal_subscribers: 10000, goal_views_month: 250000 },
-  { platform: 'tiktok', handle: 'pulse.studio', display_name: 'Pulse', status: 'healthy', daily_limit: 3, min_gap_min: 90, quality: 88, hue: 275, followers: 41200, project: 'pulse', topic: 'закулисье контент-завода', voice: 'ru-narrator', style: { preset: 'indigo', pace: 'brisk' }, goal_subscribers: 60000, goal_views_month: 1500000 },
-  { platform: 'tiktok', handle: 'momentum.app', display_name: 'Momentum', status: 'cooldown', daily_limit: 2, min_gap_min: 120, quality: 63, hue: 240, followers: 12600, project: 'momentum', topic: 'привычки и дисциплина', voice: 'ru-sergey', style: { preset: 'deep', pace: 'slow' }, goal_subscribers: 20000, goal_views_month: 400000 },
+  { platform: 'reels', handle: 'pulse.studio', display_name: 'Pulse Studio', status: 'healthy', daily_limit: 3, min_gap_min: 110, quality: 92, hue: 268, followers: 24800, project: 'pulse', topic: 'автоматизация контента и короткие видео', voice: 'ru-narrator', style: { preset: 'violet', pace: 'normal' }, goal_subscribers: 30000, goal_views_month: 900000, persona: { tone: 'спокойный эксперт, без хайпа', address: 'вы', signature: 'Проверяем на себе', avoid: 'политика, чернуха' } },
+  { platform: 'reels', handle: 'momentum.app', display_name: 'Momentum', status: 'healthy', daily_limit: 3, min_gap_min: 95, quality: 84, hue: 250, followers: 18400, project: 'momentum', topic: 'привычки и продуктивность', voice: 'ru-female', style: { preset: 'magenta', pace: 'calm' }, goal_subscribers: 25000, goal_views_month: 700000, control_mode: 'steps', persona: { tone: 'тёплый наставник', address: 'ты', signature: 'Одна привычка в день', avoid: 'мотивационный шум' } },
+  { platform: 'reels', handle: 'fitflow.daily', display_name: 'FitFlow Daily', status: 'warmup', daily_limit: 2, min_gap_min: 140, quality: 71, hue: 300, followers: 6100, project: 'fitflow', topic: 'фитнес дома', voice: 'ru-dariya', style: { preset: 'amber', pace: 'brisk' }, goal_subscribers: 10000, goal_views_month: 250000, control_mode: 'review', persona: { tone: 'бодрый тренер', address: 'ты', signature: 'Без инвентаря, без отговорок', avoid: 'медицина, обещания результата' } },
+  { platform: 'tiktok', handle: 'pulse.studio', display_name: 'Pulse', status: 'healthy', daily_limit: 3, min_gap_min: 90, quality: 88, hue: 275, followers: 41200, project: 'pulse', topic: 'закулисье контент-завода', voice: 'ru-narrator', style: { preset: 'indigo', pace: 'brisk' }, goal_subscribers: 60000, goal_views_month: 1500000, control_mode: 'manual', persona: { tone: 'ироничный инсайдер', address: 'ты', signature: 'Так это и работает', avoid: 'выдуманные цифры' } },
+  { platform: 'tiktok', handle: 'momentum.app', display_name: 'Momentum', status: 'cooldown', daily_limit: 2, min_gap_min: 120, quality: 63, hue: 240, followers: 12600, project: 'momentum', topic: 'привычки и дисциплина', voice: 'ru-sergey', style: { preset: 'deep', pace: 'slow' }, goal_subscribers: 20000, goal_views_month: 400000, persona: { tone: 'жёсткий, но по делу', address: 'ты', signature: 'Дисциплина сильнее мотивации', avoid: 'вода' } },
   { platform: 'youtube', handle: 'pulse.studio', display_name: 'Pulse Studio', status: 'healthy', daily_limit: 2, min_gap_min: 240, quality: 86, hue: 8, followers: 9800, project: 'pulse', topic: 'зомби-истории и разборы контента', voice: 'ru-sergey', style: { preset: 'crimson', pace: 'calm' }, goal_subscribers: 20000, goal_views_month: 1200000, ypp_tier: 'fan' },
   { platform: 'youtube', handle: 'momentum.shorts', display_name: 'Momentum Shorts', status: 'warmup', daily_limit: 1, min_gap_min: 300, quality: 68, hue: 355, followers: 3200, project: 'momentum', topic: 'короткие разборы привычек', voice: 'ru-female', style: { preset: 'ice', pace: 'normal' }, goal_subscribers: 5000, goal_views_month: 150000 },
   { platform: 'youtube', handle: 'fitflow.daily', display_name: 'FitFlow Daily', status: 'healthy', daily_limit: 2, min_gap_min: 260, quality: 74, hue: 20, followers: 1150, project: 'fitflow', topic: 'тренировки дома без инвентаря', voice: 'ru-dariya', style: { preset: 'emerald', pace: 'brisk' }, goal_subscribers: 5000, goal_views_month: 120000 },
@@ -212,10 +212,11 @@ export async function seedBase() {
     const projectId = projectIds[a.project] || null;
     // голос и стиль — свои у каждого канала: в демо это видно сразу, иначе
     // пульт выглядел бы как один канал, размноженный восемь раз
-    db.prepare(`INSERT INTO accounts (id, platform, handle, display_name, avatar_hue, status, daily_limit, min_gap_min, window_start, window_end, timezone, quality, notes, followers, followers_source, followers_updated_at, project_id, topic, language, visual_style, voice, style, goal_subscribers, goal_views_month, ypp_tier, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, ?, ?, ?, '09:00', '23:00', 'Europe/Moscow', ?, '', ?, 'seed', ?, ?, ?, 'ru', 'cinematic', ?, ?, ?, ?, ?, ?, ?)`)
+    db.prepare(`INSERT INTO accounts (id, platform, handle, display_name, avatar_hue, status, daily_limit, min_gap_min, window_start, window_end, timezone, quality, notes, followers, followers_source, followers_updated_at, project_id, topic, language, visual_style, voice, style, persona, control_mode, goal_subscribers, goal_views_month, ypp_tier, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, ?, ?, ?, '09:00', '23:00', 'Europe/Moscow', ?, '', ?, 'seed', ?, ?, ?, 'ru', 'cinematic', ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
       .run(id, a.platform, a.handle, a.display_name, a.hue, a.status, a.daily_limit, a.min_gap_min, a.quality,
         a.followers || 0, ts, projectId, a.topic || '', a.voice || null, JSON.stringify(a.style || {}),
+        JSON.stringify(a.persona || {}), a.control_mode || null,
         a.goal_subscribers || 0, a.goal_views_month || 0, a.ypp_tier || '',
         addDays(ts, -(60 + Math.floor(rnd() * 240))), ts);
     accountRows.push({ ...a, id, project_id: projectId });
@@ -349,7 +350,11 @@ export async function seedBase() {
     { status: 'scheduled', stage: 'ready', progress: 100, offsetMin: 38 },
     { status: 'scheduled', stage: 'ready', progress: 100, offsetMin: 165 },
     { status: 'scheduled', stage: 'ready', progress: 100, offsetMin: 320 },
-    { status: 'review', stage: 'ready', progress: 100, offsetMin: 25, risk: 68 },
+    { status: 'review', stage: 'ready', progress: 100, offsetMin: 25, risk: 68, gate: 'ready' },
+    // пошаговый режим: сценарий готов и ждёт человека
+    { status: 'review', stage: 'script', progress: 26, offsetMin: 0, gate: 'script', control: 'steps', risk: 9 },
+    // ручной режим: ни один шаг не начинался
+    { status: 'review', stage: 'idea', progress: 4, offsetMin: 0, gate: 'script', control: 'manual', risk: 0 },
     { status: 'generating', stage: 'voice', progress: 46, offsetMin: 0 },
     { status: 'generating', stage: 'footage', progress: 66, offsetMin: 0 },
     { status: 'queued', stage: 'idea', progress: 6, offsetMin: 0 },
@@ -363,12 +368,13 @@ export async function seedBase() {
     const script = buildScript(project, idea, { product, platform: 'reels', duration: project.duration_sec });
     const scheduledAt = plan.offsetMin > 0 ? new Date(now + plan.offsetMin * 60000).toISOString() : null;
     const episodeId = uid('ep_');
-    db.prepare(`INSERT INTO episodes (id, project_id, idea_id, script_id, product_id, account_id, title, description, hashtags, scenes, cover_seed, topic, format, status, stage, progress, risk, error, attempts, autopilot, ab_test, scheduled_at, published_at, cost_cents, created_at, updated_at)
-      VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?, NULL, ?, ?, ?)`)
+    db.prepare(`INSERT INTO episodes (id, project_id, idea_id, script_id, product_id, account_id, title, description, hashtags, scenes, cover_seed, topic, format, status, stage, progress, risk, error, attempts, autopilot, ab_test, scheduled_at, published_at, cost_cents, gate, control, created_at, updated_at)
+      VALUES (?, ?, ?, ?, ?, NULL, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1, 1, ?, NULL, ?, ?, ?, ?, ?)`)
       .run(episodeId, project.id, idea?.id || null, null, product.id, idea?.title || 'Новый ролик', script.caption,
         JSON.stringify(script.hashtags), JSON.stringify(script.scenes), `${episodeId}-${idea?.title}`,
         idea?.title || 'Новый ролик', idea?.format || project.format, plan.status, plan.stage, plan.progress,
         plan.risk || riskScore(script.caption), plan.error || null, scheduledAt, EPISODE_COST_CENTS,
+        plan.gate || null, plan.control || null,
         new Date(now - (plan.status === 'scheduled' ? 60000 : 300000)).toISOString(),
         new Date(now - (plan.status === 'scheduled' ? 60000 : 300000)).toISOString());
     seedPassport(episodeId, { stage: plan.stage, title: idea?.title || '' });

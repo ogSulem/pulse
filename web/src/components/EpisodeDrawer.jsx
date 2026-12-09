@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { useApp } from '../App.jsx';
-import { Drawer, Badge, Progress, Field, Confirm, useToast } from './ui.jsx';
+import { Drawer, Badge, Progress, Field, Confirm, Segmented, useToast } from './ui.jsx';
 import Icon, { PlatformIcon } from './Icons.jsx';
 import {
   STATUS_META, fmt, dateTime, durationLabel, relative, fmtDateTimeLocal, bytes, money, pct, platformLabel, plural,
@@ -336,6 +336,9 @@ export default function EpisodeDrawer({ episodeId, onClose, onChange }) {
         retry: 'Ролик запущен заново',
         reschedule: 'Время публикации изменено',
         duplicate: 'Создана копия ролика',
+        revise: 'Сценарий переписывается заново',
+        run_step: 'Шаг запущен',
+        set_control: 'Режим контроля изменён',
       };
       toast.push({ tone: 'success', title: map[name] || 'Готово' });
       await load();
@@ -470,11 +473,54 @@ export default function EpisodeDrawer({ episodeId, onClose, onChange }) {
               </div>
             </div>
 
+            {/* ── контроль на каждом шаге ──────────────────────────────── */}
+            <div className="card flat pad" style={{ marginBottom: 14 }}>
+              <div className="row-between wrap" style={{ gap: 8 }}>
+                <div>
+                  <div className="section-title" style={{ margin: 0 }}><h3>Контроль</h3></div>
+                  <span className="field-hint">{data.controlLabel}{data.gate ? ` · ${data.gateLabel}` : ''}</span>
+                </div>
+                <Segmented
+                  size="sm"
+                  value={data.control}
+                  onChange={(mode) => action('set_control', { control: mode })}
+                  options={[
+                    { value: 'auto', label: 'авто' },
+                    { value: 'review', label: 'проверка' },
+                    { value: 'steps', label: 'пошагово' },
+                    { value: 'manual', label: 'вручную' },
+                  ]}
+                />
+              </div>
+              {data.gate && (
+                <div className="row wrap" style={{ gap: 6, marginTop: 12 }}>
+                  <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => action('approve')} title="Продолжить конвейер">
+                    <Icon name="check" size={13} />
+                    {data.gate === 'script' ? 'Одобрить сценарий' : data.gate === 'voice' ? 'Одобрить озвучку' : 'Опубликовать по расписанию'}
+                  </button>
+                  {(data.gate === 'script' || data.gate === 'voice') && (
+                    <button className="btn btn-soft btn-sm" disabled={busy} onClick={() => action('approve', { auto: true })}
+                      title="Снять остановки: ролик дойдёт до публикации сам">
+                      <Icon name="zap" size={13} />Дальше без остановок
+                    </button>
+                  )}
+                  <button className="btn btn-sm" disabled={busy} onClick={() => action('revise')} title="Собрать сценарий заново">
+                    <Icon name="refresh" size={13} />Переписать
+                  </button>
+                </div>
+              )}
+              {!data.gate && data.status === 'review' && (
+                <p className="muted small-text" style={{ marginTop: 10 }}>
+                  Ролик остановлен страховкой качества: проверьте нарушения, вирусный скор и риск — и подтвердите.
+                </p>
+              )}
+            </div>
+
             <div className="row wrap" style={{ gap: 6, marginBottom: 16 }}>
-              {data.status === 'review' && (
+              {data.status === 'review' && !data.gate && (
                 <button className="btn btn-primary btn-sm" disabled={busy} onClick={() => action('approve')}><Icon name="check" size={13} />Подтвердить</button>
               )}
-              {(data.status === 'review' || data.status === 'scheduled' || data.status === 'paused') && (
+              {!data.gate && (data.status === 'review' || data.status === 'scheduled' || data.status === 'paused') && data.video_path && (
                 <button className="btn btn-soft btn-sm" disabled={busy} onClick={() => action('publish_now')}><Icon name="zap" size={13} />Опубликовать сейчас</button>
               )}
               {data.status === 'failed' && (

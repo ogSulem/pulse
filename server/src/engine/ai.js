@@ -55,6 +55,7 @@ function personaLine(persona) {
   if (persona.address) bits.push(`обращение: ${clean(persona.address, 40)}`);
   if (persona.avoid) bits.push(`избегать: ${clean(persona.avoid, 120)}`);
   if (persona.voice) bits.push(`голос: ${clean(persona.voice, 60)}`);
+  if (persona.signature) bits.push(`фирменная фраза: ${clean(persona.signature, 80)}`);
   return bits.join(', ');
 }
 

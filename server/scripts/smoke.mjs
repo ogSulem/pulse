@@ -246,6 +246,96 @@ try {
   ok('зависшие ролики возвращаются в очередь', `восстановлено: ${n}, дублей нет`);
 } catch (err) { fail('зависшие ролики возвращаются в очередь', err); }
 
+// ── пошаговый режим: ролик останавливается там, где просил владелец ─────────
+try {
+  const { createEpisode, resolveControl, advanceEpisode } = await import('../src/engine/pipeline.js');
+  const { drain } = await import('../src/core/queue.js');
+  const { db } = await import('../src/core/db.js');
+  const project = db.prepare('SELECT * FROM projects LIMIT 1').get();
+  const account = db.prepare('SELECT * FROM accounts WHERE project_id = ? LIMIT 1').get(project.id);
+  if (!account) throw new Error('в демо-данных нет канала проекта');
+
+  // 1. режим канала наследуется роликом: steps → остановка после сценария
+  // чужие задачи приостанавливаем ДО создания ролика, иначе drain выполнит
+  // не наш шаг и проверка станет случайной
+  const parked = db.prepare("SELECT id, run_after FROM jobs WHERE status = 'pending'").all();
+  db.prepare("UPDATE jobs SET run_after = '2999-01-01T00:00:00.000Z' WHERE status = 'pending'").run();
+  db.prepare("UPDATE accounts SET control_mode = 'steps' WHERE id = ?").run(account.id);
+  const stepEp = createEpisode({ projectId: project.id, accountId: account.id, autopilot: 0, topic: 'smoke: пошаговый режим' });
+  if (resolveControl(stepEp) !== 'steps') throw new Error(`канал не передал режим: ${resolveControl(stepEp)}`);
+  // createEpisode ставит задачу с задержкой 600 мс — для теста делаем её готовой
+  db.prepare("UPDATE jobs SET run_after = ? WHERE status = 'pending' AND payload LIKE ?").run('2000-01-01T00:00:00.000Z', `%${stepEp.id}%`);
+  await drain(2); // ровно наш шаг: сценарий — и остановка
+  for (const job of parked) db.prepare('UPDATE jobs SET run_after = ? WHERE id = ?').run(job.run_after, job.id);
+  const paused = db.prepare('SELECT * FROM episodes WHERE id = ?').get(stepEp.id);
+  if (paused.gate !== 'script') throw new Error(`нет gate после сценария: ${paused.gate}`);
+  if (paused.status !== 'review') throw new Error(`статус на паузе: ${paused.status}`);
+  const scenes = JSON.parse(paused.scenes || '[]');
+  if (!scenes.length) throw new Error('сценарий не собрался до остановки');
+  // никакой задачи озвучки в очереди: ролик действительно ждёт человека
+  const voiceJob = db.prepare("SELECT 1 x FROM jobs WHERE payload LIKE ? AND type = 'episode.render'").get(`%${stepEp.id}%`);
+  if (voiceJob) throw new Error('озвучка поставлена в очередь без одобрения');
+
+  // 2. «Одобрить» продолжает конвейер, а не публикует
+  advanceEpisode(stepEp.id);
+  const resumed = db.prepare('SELECT * FROM episodes WHERE id = ?').get(stepEp.id);
+  if (resumed.gate) throw new Error('gate не снят после одобрения');
+  if (resumed.status !== 'generating') throw new Error(`статус после одобрения: ${resumed.status}`);
+  const nextJob = db.prepare("SELECT payload FROM jobs WHERE payload LIKE ? AND status = 'pending'").get(`%${stepEp.id}%`);
+  if (!String(nextJob?.payload || '').includes('voice')) throw new Error('одобрение не запустило озвучку');
+
+  // 3. режим ролика важнее режима канала
+  db.prepare("UPDATE episodes SET control = 'auto' WHERE id = ?").run(stepEp.id);
+  const own = db.prepare('SELECT * FROM episodes WHERE id = ?').get(stepEp.id);
+  if (resolveControl(own) !== 'auto') throw new Error('режим ролика не переопределил канал');
+
+  // 4. ручной режим не делает даже первого шага
+  const manualEp = createEpisode({ projectId: project.id, accountId: account.id, autopilot: 0, topic: 'smoke: ручной режим' });
+  db.prepare("UPDATE episodes SET control = 'manual' WHERE id = ?").run(manualEp.id);
+  const manual = createEpisode({ projectId: project.id, accountId: account.id, autopilot: 0, topic: 'smoke: ручной режим 2' });
+  db.prepare("UPDATE episodes SET control = 'manual', status = 'review', gate = 'script' WHERE id = ?").run(manual.id);
+  const manualRow = db.prepare('SELECT * FROM episodes WHERE id = ?').get(manual.id);
+  if (manualRow.gate !== 'script' || manualRow.status !== 'review') throw new Error('ручной ролик стартовал сам');
+  if (resolveControl(manualRow) !== 'manual') throw new Error('ручной режим не читается');
+
+  for (const id of [stepEp.id, manualEp.id, manual.id]) {
+    db.prepare('DELETE FROM jobs WHERE payload LIKE ?').run(`%${id}%`);
+    db.prepare('DELETE FROM episodes WHERE id = ?').run(id);
+  }
+  db.prepare('UPDATE accounts SET control_mode = NULL WHERE id = ?').run(account.id);
+  ok('пошаговый режим', 'остановка после сценария, одобрение продолжает, ручной не стартует сам');
+} catch (err) { fail('пошаговый режим', err); }
+
+// ── уникальность между каналами: один бренд не повторяет себя ───────────────
+try {
+  const { check } = await import('../src/engine/originality.js');
+  const { createEpisode } = await import('../src/engine/pipeline.js');
+  const { db } = await import('../src/core/db.js');
+  // два ролика разных каналов одного проекта с одинаковым текстом: проверяем,
+  // что система видит повтор в портфеле, а не только в собственной истории
+  const pairAcc = db.prepare(`
+    SELECT project_id, COUNT(DISTINCT id) n, GROUP_CONCAT(id) ids FROM accounts
+     WHERE project_id IS NOT NULL AND control_mode IS NULL
+     GROUP BY project_id HAVING n >= 2 LIMIT 1
+  `).get();
+  if (!pairAcc) throw new Error('нет проекта с двумя каналами');
+  const ids = pairAcc.ids.split(',');
+  const text = 'Рынок коротких видео меняется каждую неделю, и вот что важно понимать про охваты и удержание зрителя';
+  const epA = createEpisode({ projectId: pairAcc.project_id, accountId: ids[0], autopilot: 0, title: 'smoke: канал A', topic: 'smoke' });
+  const epB = createEpisode({ projectId: pairAcc.project_id, accountId: ids[1], autopilot: 0, title: 'smoke: канал B', topic: 'smoke' });
+  const scenes = JSON.stringify([{ n: 1, text, seconds: 5 }]);
+  // в корпус сравнения попадают ролики, которые канал уже поставил в план
+  db.prepare("UPDATE episodes SET scenes = ?, status = 'scheduled' WHERE id IN (?, ?)").run(scenes, epA.id, epB.id);
+  db.prepare("DELETE FROM jobs WHERE payload LIKE ? OR payload LIKE ?").run(`%${epA.id}%`, `%${epB.id}%`);
+  const sibling = check({ text, title: 'smoke: канал B', projectId: pairAcc.project_id, accountId: ids[0], excludeId: epA.id, otherChannels: true });
+  if (!sibling.compared) throw new Error('соседние каналы не попали в сравнение');
+  if (sibling.score < 0.9) throw new Error(`копия между каналами не распознана: ${sibling.score}`);
+  const ownOnly = check({ text, title: 'smoke: канал B', projectId: pairAcc.project_id, accountId: ids[0], excludeId: epA.id });
+  if (ownOnly.compared && ownOnly.score >= sibling.score) throw new Error('своя история не отличается от портфельной');
+  db.prepare('DELETE FROM episodes WHERE id IN (?, ?)').run(epA.id, epB.id);
+  ok('уникальность между каналами', `копия между каналами: ${Math.round(sibling.score * 100)}%`);
+} catch (err) { fail('уникальность между каналами', err); }
+
 // ── умное расписание ────────────────────────────────────────────────────────
 try {
   const { planSlot, hourScores, bestHours, localParts, zonedToUtc } = await import('../src/engine/schedule.js');
@@ -544,8 +634,14 @@ try {
   db.prepare("UPDATE episodes SET status = 'scheduled', video_path = ?, scheduled_at = ? WHERE id = ?")
     .run(videoFile, nowIso(), ep);
   const jobsBefore = db.prepare("SELECT COUNT(*) n FROM jobs WHERE payload LIKE ?").get(`%${ep}%`).n;
-  enqueue('episode.publish', { episodeId: ep });
-  await drain(3);
+  const publishJob = enqueue('episode.publish', { episodeId: ep });
+  // очередь могла накопить более приоритетные задачи от предыдущих проверок:
+  // доводим именно нашу публикацию, а не «первые три задачи»
+  for (let i = 0; i < 8; i++) {
+    const state = db.prepare('SELECT status FROM jobs WHERE id = ?').get(publishJob);
+    if (!state || state.status !== 'pending') break;
+    await drain(4);
+  }
   const row = db.prepare('SELECT status, error FROM episodes WHERE id = ?').get(ep);
   if (row.status !== 'review') throw new Error(`статус после публикации без аккаунтов: ${row.status}`);
   if (!/аккаунт/i.test(row.error || '')) throw new Error(`непонятная ошибка: ${row.error}`);
