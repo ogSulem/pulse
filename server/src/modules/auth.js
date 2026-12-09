@@ -1,4 +1,5 @@
 import crypto from 'node:crypto';
+import { queryTokenAllowed } from '../core/security.js';
 import { appPassword, appSecret } from '../core/boot.js';
 import { normalizeDomain } from '../core/publicurl.js';
 
@@ -125,7 +126,10 @@ export function tokenFromRequest(req) {
   if (header.startsWith('Bearer ')) return header.slice(7);
   const cookies = parseCookies(req.headers.cookie);
   if (cookies[SESSION_COOKIE]) return cookies[SESSION_COOKIE];
-  return req.query?.token;
+  // ?token= живёт только для скачивания файлов: в адресе остальных запросов
+  // он утекает в историю браузера, Referer и логи прокси
+  if (req.query?.token && queryTokenAllowed(req.method, req.path)) return req.query.token;
+  return null;
 }
 
 export function authMiddleware(req, res, next) {

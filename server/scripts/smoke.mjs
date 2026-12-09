@@ -246,6 +246,68 @@ try {
   ok('зависшие ролики возвращаются в очередь', `восстановлено: ${n}, дублей нет`);
 } catch (err) { fail('зависшие ролики возвращаются в очередь', err); }
 
+// ── секреты не попадают в журнал, выгрузки и ссылки ─────────────────────────
+try {
+  const { redactMeta, queryTokenAllowed, publicError, escapeCsvCell, isSecretKey } = await import('../src/core/security.js');
+  const { log } = await import('../src/core/logger.js');
+  const { db } = await import('../src/core/db.js');
+
+  // 1. meta журнала: ключи, токены и пароли маскируются, обычные поля остаются
+  const markers = { postback_key: 'pbk_live_123456', youtube_api_key: 'AIzaSECRET', attempts: 2, provider: 'edge' };
+  const redacted = redactMeta(markers);
+  if (String(redacted.postback_key).includes('123456')) throw new Error('postback_key не замаскирован');
+  if (String(redacted.youtube_api_key).includes('SECRET')) throw new Error('api-ключ не замаскирован');
+  if (redacted.attempts !== 2 || redacted.provider !== 'edge') throw new Error('обычные поля испорчены');
+  if (!isSecretKey('access_token') || isSecretKey('key')) throw new Error('правило секретных ключей неверно');
+
+  log({ level: 'info', actor: 'smoke', action: 'smoke.secret', message: 'проверка маскировки', meta: markers });
+  const stored = db.prepare("SELECT meta FROM logs WHERE action = 'smoke.secret' ORDER BY ts DESC LIMIT 1").get();
+  if (!stored) throw new Error('запись в журнал не создана');
+  if (stored.meta.includes('pbk_live_123456') || stored.meta.includes('AIzaSECRET')) throw new Error('секрет попал в базу журнала');
+
+  // 2. секреты внутри строк: URL с токеном и Authorization
+  if (redactMeta({ url: 'https://x.dev/hook?token=abc123&x=1' }).url.includes('abc123')) throw new Error('токен в URL не замаскирован');
+
+  // 3. ?token= только для скачивания файлов и только GET
+  if (!queryTokenAllowed('GET', '/backup')) throw new Error('скачивание бэкапа должно принимать токен в ссылке');
+  if (!queryTokenAllowed('GET', '/export/episodes')) throw new Error('экспорт CSV должен принимать токен в ссылке');
+  if (queryTokenAllowed('GET', '/episodes')) throw new Error('обычный GET не должен принимать токен в адресе');
+  if (queryTokenAllowed('POST', '/backup')) throw new Error('POST не должен принимать токен в адресе');
+
+  // 4. ошибка 500 не раскрывает внутренности
+  const internal = publicError(new Error('SQLITE_ERROR: no such column: secret_column'));
+  if (internal.status !== 500 || JSON.stringify(internal.body).includes('SQLITE')) throw new Error('500 раскрывает внутреннюю ошибку');
+  const bad = publicError(Object.assign(new Error('Нужен projectId'), { status: 400 }));
+  if (bad.status !== 400 || !bad.body.message.includes('projectId')) throw new Error('400 потерял понятное сообщение');
+
+  // 4a. сервер не ходит по внутренним адресам (SSRF через проверку публичного URL)
+  const { assertPublicUrl, isPrivateHost } = await import('../src/core/security.js');
+  for (const bad of ['http://169.254.169.254/latest/meta-data/', 'http://localhost:8099/api/backup',
+    'http://127.0.0.1', 'http://192.168.1.5', 'http://10.0.0.7', 'http://[::1]:80', 'file:///etc/passwd']) {
+    if (assertPublicUrl(bad).ok) throw new Error(`внутренний адрес разрешён: ${bad}`);
+  }
+  if (!assertPublicUrl('https://pulse.example.com').ok) throw new Error('обычный внешний адрес отклонён');
+  if (!isPrivateHost('172.20.1.1') || isPrivateHost('8.8.8.8')) throw new Error('диапазоны 172.16/12 или публичные IP определены неверно');
+
+  // 5. CSV: формулы не исполняются, кавычки экранируются
+  if (escapeCsvCell('=SUM(A1:A9)') !== "'=SUM(A1:A9)") throw new Error('формула не нейтрализована');
+  if (escapeCsvCell('@user') !== "'@user") throw new Error('@-формула не нейтрализована');
+  if (escapeCsvCell('обычный текст') !== 'обычный текст') throw new Error('обычный текст испорчен');
+  if (escapeCsvCell('a;b') !== '"a;b"') throw new Error('разделитель не закавычен');
+  ok('секреты и выгрузки', 'журнал маскирует ключи, ?token= только на скачивание, CSV без формул');
+} catch (err) { fail('секреты и выгрузки', err); }
+
+// ── SPA-фолбэк не подменяет битые файлы HTML ────────────────────────────────
+try {
+  const { looksLikeFile } = await import('../src/core/security.js');
+  if (!looksLikeFile('/assets/index-DzdJR5mt.js')) throw new Error('/assets/* должен считаться файлом');
+  if (!looksLikeFile('/media/ep_1.mp4')) throw new Error('/media/* должен считаться файлом');
+  if (!looksLikeFile('/logo.svg')) throw new Error('/logo.svg должен считаться файлом');
+  if (looksLikeFile('/queue')) throw new Error('/queue — страница, а не файл');
+  if (looksLikeFile('/library/ep_abc')) throw new Error('/library/ep_abc — страница (в id нет расширения)');
+  ok('SPA-фолбэк', 'страницы отдают index.html, файловые адреса — честный 404');
+} catch (err) { fail('SPA-фолбэк', err); }
+
 // ── пошаговый режим: ролик останавливается там, где просил владелец ─────────
 try {
   const { createEpisode, resolveControl, advanceEpisode } = await import('../src/engine/pipeline.js');

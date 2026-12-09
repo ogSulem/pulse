@@ -18,6 +18,7 @@ import { snapshotChannels } from './engine/monetize.js';
 import { enqueue } from './core/queue.js';
 import { recordClick, simulateTraffic } from './engine/money.js';
 import { MEDIA_DIR } from './engine/render.js';
+import { publicError, looksLikeFile } from './core/security.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -95,8 +96,15 @@ if (fs.existsSync(webDist)) {
       if (file.endsWith('.html')) res.setHeader('Cache-Control', 'no-cache, must-revalidate');
     },
   }));
-  app.get(/^\/(?!api).*/, (_req, res) => {
+  // SPA-фолбэк отдаёт index.html только на «страницы» приложения. Файловые
+  // адреса (/assets/app.js, /media/x.mp4, /logo.png) получают честный 404:
+  // иначе опечатка в имени файла или удалённое старое видео отдавали HTML с
+  // кодом 200, и браузер падал на «Unexpected token <».
+  app.get(/^\/(?!api).*/, (req, res) => {
     res.set('Cache-Control', 'no-cache, must-revalidate');
+    if (looksLikeFile(req.path)) {
+      return res.status(404).json({ error: 'not_found', message: `Файл не найден: ${req.path}` });
+    }
     res.sendFile(path.join(webDist, 'index.html'));
   });
 } else {
@@ -107,6 +115,22 @@ if (fs.existsSync(webDist)) {
       <p>API: <a style="color:#c4b5fd" href="/api/health">/api/health</a></p>
     </body>`));
 }
+
+// ── Ошибки: JSON вместо HTML со стеком ──────────────────────────────────────
+// Раньше необработанное исключение в маршруте отдавало express-страницу с
+// путями и версиями (а в консоли — стек). Клиенту нужен короткий JSON,
+// разработчику — запись в журнале.
+app.use((err, req, res, next) => {
+  const { status, body } = publicError(err);
+  if (status >= 500) {
+    log({
+      level: 'error', actor: 'http', action: 'http.error',
+      message: `${req.method} ${String(req.originalUrl || '').split('?')[0]}: ${String(err?.message || err).slice(0, 300)}`,
+    });
+  }
+  if (res.headersSent) return next(err);
+  res.status(status).json(body);
+});
 
 // ── Старт ───────────────────────────────────────────────────────────────────
 migrate();
