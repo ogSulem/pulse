@@ -41,6 +41,7 @@ episodes 1─* jobs (через payload)     logs — независимый а�
 | autopilot | bool | публиковать без подтверждения |
 | posts_per_day | int | ритм |
 | ab_tests | bool | включить A/B |
+| control_mode | text | режим контроля по умолчанию для проекта: `auto`/`review`/`steps`/`manual`, NULL — как в настройках |
 | archived | bool | мягкое удаление |
 | created_at / updated_at | timestamptz | |
 
@@ -65,6 +66,8 @@ episodes 1─* jobs (через payload)     logs — независимый а�
 | followers | int | подписчики аккаунта — обновляются из API площадки (`providers.stats.audience`) |
 | followers_source | text | откуда цифра: `api` / `seed` / `manual` — чтобы не путать факт с демо-данными |
 | followers_at | timestamptz | когда подписчики обновлялись в последний раз |
+| control_mode | text | режим ведения канала: `auto`/`review`/`steps`/`manual`, NULL — как в проекте/настройках |
+| persona | jsonb (TEXT) | характер канала: `tone`, `address`, `avoid`, `signature` — уходит в каждый запрос к модели |
 
 ### accounts_daily — израсходованная квота
 `(account_id, day)` PK, `used int`. Обновляется атомарно при публикации:
@@ -100,6 +103,8 @@ episodes 1─* jobs (через payload)     logs — независимый а�
 | error | text | последняя ошибка |
 | attempts | int | сколько раз запускали |
 | autopilot, ab_test | bool | флаги |
+| gate | text | на каком шаге ролик ждёт человека: `script`/`voice`/`ready`, NULL — не ждёт |
+| control | text | режим контроля именно этого ролика (`auto`/`review`/`steps`/`manual`), NULL — наследовать канал |
 | scheduled_at, published_at | timestamptz | |
 | promo | text | решение о продаже на момент сценария: `direct` / `soft` / `none` |
 | caption_platform | text | под какую площадку написан текст |
@@ -166,7 +171,7 @@ episodes 1─* jobs (через payload)     logs — независимый а�
 `id, name, url, pitch, proof, template(review|before-after|problem-solution|case|meme), utm_source, utm_medium, utm_campaign, active`
 
 ### settings — key/value
-`key text PK, value text` — `mode`, `timezone`, `autopilot_global`, `manual_review`,
+`key text PK, value text` — `mode`, `timezone`, `autopilot_global`, `manual_review`, `control_mode`, `cross_channel_warn`,
 `risk_threshold`, `max_daily_per_account`.
 
 ---
@@ -740,6 +745,14 @@ ALTER TABLE accounts ADD COLUMN strikes INTEGER DEFAULT 0;
 -- оригинальность сценария относительно прошлых роликов канала
 ALTER TABLE episodes ADD COLUMN originality REAL DEFAULT 0;    -- 0..100, меньше — оригинальнее
 ALTER TABLE episodes ADD COLUMN originality_meta TEXT DEFAULT '{}';
+
+-- пошаговый режим: где ролик остановился и чем он управляется
+ALTER TABLE episodes ADD COLUMN gate TEXT;      -- script | voice | ready
+ALTER TABLE episodes ADD COLUMN control TEXT;   -- auto | review | steps | manual (NULL — наследовать)
+
+-- режим контроля на канале и проекте (NULL — наследовать выше)
+ALTER TABLE accounts ADD COLUMN control_mode TEXT;
+ALTER TABLE projects ADD COLUMN control_mode TEXT;
 
 -- длинные видео: часы просмотра нужно относить к конкретному каналу
 ALTER TABLE series ADD COLUMN account_id TEXT;

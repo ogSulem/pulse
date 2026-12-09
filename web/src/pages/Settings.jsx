@@ -3,7 +3,7 @@ import { api } from '../lib/api.js';
 import { useApp } from '../App.jsx';
 import Icon from '../components/Icons.jsx';
 import DownloadButton from '../components/DownloadButton.jsx';
-import { Badge, Toggle, Field, Confirm, useToast } from '../components/ui.jsx';
+import { Badge, Toggle, Field, Confirm, Segmented, useToast } from '../components/ui.jsx';
 
 const NumberField = ({ label, hint, value, suffix, onSave, busy }) => {
   const [v, setV] = useState(String(value ?? ''));
@@ -265,6 +265,33 @@ export default function Settings({ refresh }) {
               hint="Все ролики попадают в статус «На проверке» — публикация только после вашего клика"
               checked={String(settings.manual_review) === '1'}
               onChange={(v) => patch({ manual_review: v ? '1' : '0' })} />
+
+            <div style={{ padding: '14px 0' }}>
+              <div className="row-between" style={{ marginBottom: 8, gap: 10, flexWrap: 'wrap' }}>
+                <div>
+                  <div className="t-label">Режим контроля по умолчанию</div>
+                  <div className="t-hint">
+                    Действует, если у канала и проекта не выбран свой режим.
+                    {' '}
+                    {settings.control_mode === 'auto' && 'Сейчас: ролики идут сами, останавливают только страховки.'}
+                    {settings.control_mode === 'review' && 'Сейчас: каждый ролик ждёт одобрения публикации.'}
+                    {settings.control_mode === 'steps' && 'Сейчас: остановка после сценария и после озвучки.'}
+                    {settings.control_mode === 'manual' && 'Сейчас: ни один шаг без команды.'}
+                  </div>
+                </div>
+              </div>
+              <Segmented
+                size="sm"
+                value={String(settings.control_mode || 'auto')}
+                onChange={(v) => patch({ control_mode: v })}
+                options={[
+                  { value: 'auto', label: 'без контроля' },
+                  { value: 'review', label: 'проверка' },
+                  { value: 'steps', label: 'пошагово' },
+                  { value: 'manual', label: 'вручную' },
+                ]}
+              />
+            </div>
 
             <div style={{ padding: '14px 0' }}>
               <div className="row-between" style={{ marginBottom: 8 }}>

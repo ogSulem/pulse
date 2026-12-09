@@ -5,7 +5,10 @@ import { log, recentLogs } from '../core/logger.js';
 import { liveFacts, liveRevs } from '../core/rev.js';
 import { uid, parseJson, clamp, num, slugify, addDays, addMinutes, fmtNum } from '../core/utils.js';
 import { FORMAT_LABELS, FORMATS, generateIdeas, hashtagsFor, coverSvg, nicheFor, riskScore, NICHES_LIST } from '../engine/brain.js';
-import { createEpisode, nextSlot, nextSlotPlan, pickAccount, platformQuota, collectAnalytics, sweepDueEpisodes, recoverEpisodeStates, touchEpisode } from '../engine/pipeline.js';
+import {
+  createEpisode, nextSlot, nextSlotPlan, pickAccount, platformQuota, collectAnalytics, sweepDueEpisodes,
+  recoverEpisodeStates, touchEpisode, advanceEpisode, resolveControl, CONTROL_MODES,
+} from '../engine/pipeline.js';
 import { scheduleInsights, bestHours, planSlot, upcomingSlots, localParts } from '../engine/schedule.js';
 import { forecastEpisode, projectHealth, autopilotPolicy, rankEpisodes, recalculateAccountQuality } from '../engine/forecast.js';
 import { evaluateAB, abSummary, preferredVariant } from '../engine/abtest.js';
@@ -84,8 +87,29 @@ const STAGE_LABELS = {
 
 const has = (row) => row && Object.keys(row).length > 0;
 const projectRow = (p) => p && ({ ...p, autopilot: !!p.autopilot, ab_tests: !!p.ab_tests, archived: !!p.archived });
-const episodeRow = (e) => e && ({
+const GATE_LABELS = {
+  script: 'Ждёт одобрения сценария',
+  voice: 'Ждёт одобрения озвучки',
+  ready: 'Ждёт одобрения публикации',
+  publish: 'Ждёт публикации',
+};
+const CONTROL_LABELS = {
+  auto: 'Автоматически',
+  review: 'С одобрением публикации',
+  steps: 'Пошагово',
+  manual: 'Вручную',
+};
+
+const episodeRow = (e) => {
+  if (!e) return e;
+  // режим считается один раз: в списках это две лишние выборки на строку
+  const control = resolveControl(e);
+  return {
   ...e,
+  // чего ждёт ролик и кто им управляет — главное для экрана проверки
+  control,
+  controlLabel: CONTROL_LABELS[control] || control,
+  gateLabel: GATE_LABELS[e.gate] || null,
   // паспорт ролика: кто сделал каждый шаг (engine/aimeta.js)
   ai: aiPassport(e.ai_meta),
   author: scriptAuthor(e.ai_meta),
@@ -99,7 +123,8 @@ const episodeRow = (e) => e && ({
   creative: parseJson(e.creative, null),
   statusLabel: STATUS_LABELS[e.status] || e.status,
   stageLabel: STAGE_LABELS[e.stage] || e.stage,
-});
+  };
+};
 
 /* ── Карточка ролика для списков ────────────────────────────────────────────
    Полная запись эпизода несёт сценарий, креатив, паспорт ИИ и комплаенс — это
@@ -110,11 +135,12 @@ const CARD_COLS = `e.id, e.project_id, e.account_id, e.campaign_id, e.title, e.f
   e.cover_seed, e.cover_paths, e.status, e.stage, e.progress, e.risk, e.error, e.attempts,
   e.autopilot, e.ab_test, e.scheduled_at, e.published_at, e.created_at, e.updated_at,
   e.video_path, e.video_bytes, e.render_ms, e.cost_cents, e.ad_disclosure, e.promo,
-  e.compliance, e.viral, e.ai_meta`;
+  e.compliance, e.viral, e.ai_meta, e.gate, e.control, e.originality`;
 
 const episodeCard = (e) => {
   if (!e) return e;
   const raw = parseJson(e.compliance, null);
+  const control = resolveControl(e);
   return {
     ...e,
     // в списке нужен автор текста (модель или шаблон), а не весь паспорт ИИ
@@ -126,6 +152,11 @@ const episodeCard = (e) => {
     compliance: raw && Object.keys(raw).length ? { ok: raw.ok !== false, blocking: (raw.blocking || []).slice(0, 1) } : null,
     autopilot: !!e.autopilot,
     ab_test: !!e.ab_test,
+    // в списках нужен только факт «ждёт человека» и на каком шаге
+    gate: e.gate || null,
+    gateLabel: GATE_LABELS[e.gate] || null,
+    control,
+    controlLabel: CONTROL_LABELS[control] || control,
     statusLabel: STATUS_LABELS[e.status] || e.status,
     stageLabel: STAGE_LABELS[e.stage] || e.stage,
   };
@@ -476,10 +507,17 @@ api.get('/projects/:id', (req, res) => {
 api.patch('/projects/:id', (req, res) => {
   const p = db.prepare('SELECT * FROM projects WHERE id = ?').get(req.params.id);
   if (!p) return res.status(404).json({ error: 'not_found' });
-  const allowed = ['name', 'niche', 'description', 'product_url', 'language', 'tone', 'format', 'aspect', 'duration_sec', 'autopilot', 'posts_per_day', 'ab_tests', 'archived', 'color'];
+  const allowed = ['name', 'niche', 'description', 'product_url', 'language', 'tone', 'format', 'aspect', 'duration_sec', 'autopilot', 'posts_per_day', 'ab_tests', 'archived', 'color', 'control_mode'];
   const patch = { updated_at: nowIso() };
   for (const key of allowed) {
-    if (key in (req.body || {})) patch[key] = typeof req.body[key] === 'boolean' ? (req.body[key] ? 1 : 0) : req.body[key];
+    if (!(key in (req.body || {}))) continue;
+    // режим контроля: пустая строка = «как в настройках», иначе только известные
+    if (key === 'control_mode') {
+      const mode = String(req.body[key] || '');
+      patch[key] = CONTROL_MODES.includes(mode) ? mode : null;
+      continue;
+    }
+    patch[key] = typeof req.body[key] === 'boolean' ? (req.body[key] ? 1 : 0) : req.body[key];
   }
   db.prepare(`UPDATE projects SET ${Object.keys(patch).map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...patch, id: p.id });
   log({ level: 'info', actor: 'user', action: 'project.updated', entityType: 'project', entityId: p.id, message: `Проект «${patch.name || p.name}» обновлён`, meta: Object.keys(patch) });
@@ -679,12 +717,23 @@ api.post('/episodes', (req, res) => {
   if (accountId && !db.prepare('SELECT 1 x FROM accounts WHERE id = ?').get(accountId)) {
     return res.status(404).json({ error: 'account_not_found', message: 'Канал не найден' });
   }
+  const control = String(req.body?.control || '');
   const episode = createEpisode({
     projectId, ideaId, scriptId, accountId,
     scheduledAt: scheduledAt || nextSlot(projectId),
     autopilot: autopilot === false ? 0 : 1, title, topic,
   });
-  res.status(201).json(episodeRow(episode));
+  // режим контроля можно задать при запуске: «пошагово» и «вручную» — это
+  // осознанный выбор для конкретной партии роликов, а не настройка навсегда
+  if (CONTROL_MODES.includes(control)) {
+    touchEpisode(episode.id, { control });
+    if (control === 'manual' && episode.status !== 'review') {
+      touchEpisode(episode.id, { status: 'review', gate: 'script' });
+      db.prepare("UPDATE jobs SET status = 'done' WHERE status = 'pending' AND payload LIKE ?").run(`%${episode.id}%`);
+    }
+  }
+  // читаем заново: режим мог измениться после создания
+  res.status(201).json(episodeRow(db.prepare('SELECT * FROM episodes WHERE id = ?').get(episode.id)));
 });
 
 api.patch('/episodes/:id', (req, res) => {
@@ -719,11 +768,58 @@ api.post('/episodes/:id/action', (req, res) => {
   const dropJobs = () => db.prepare("UPDATE jobs SET status = 'done' WHERE status IN ('pending','running') AND payload LIKE ?").run(`%${e.id}%`);
 
   if (action === 'approve') {
+    // Одобрение понимает, на каком шаге стоит ролик: сценарий → озвучка,
+    // озвучка → рендер, готовый файл → расписание. Раньше «Одобрить» на любом
+    // шаге пыталось публиковать и ничего не делало без файла.
+    const gate = e.gate || (e.status === 'review' && e.video_path ? 'ready' : null);
+    if (gate === 'script' || gate === 'voice') {
+      // «одобрить и дальше без остановок» — снимаем пошаговый режим для ролика
+      if (req.body?.auto === true) touchEpisode(e.id, { control: 'auto' });
+      advanceEpisode(e.id);
+      return res.json({ ok: true, episode: episodeRow(db.prepare('SELECT * FROM episodes WHERE id = ?').get(e.id)) });
+    }
+    if (req.body?.auto === true) touchEpisode(e.id, { control: 'auto' });
     const scheduledAt = req.body?.scheduledAt || e.scheduled_at || nextSlot(e.project_id);
-    touchEpisode(e.id, { status: 'scheduled', scheduled_at: scheduledAt, error: null });
-    enqueue('episode.publish', { episodeId: e.id }, { delayMs: Math.max(1800, new Date(scheduledAt).getTime() - Date.now()), priority: 2 });
-    log({ level: 'success', actor, action: 'episode.approved', entityType: 'episode', entityId: e.id, message: 'Ролик подтверждён и поставлен в расписание', meta: { scheduledAt } });
+    advanceEpisode(e.id, { to: 'publish', scheduleAt: scheduledAt });
+  } else if (action === 'run_step') {
+    // явный шаг: используется и в пошаговом режиме, и для ручного запуска
+    const step = String(req.body?.step || '');
+    const map = { script: 'script', voice: 'voice', render: 'render', publish: 'publish', prepare: 'script' };
+    if (!map[step]) return res.status(400).json({ error: 'validation', message: 'step должен быть script | voice | render | publish' });
+    advanceEpisode(e.id, { to: map[step], scheduleAt: req.body?.scheduledAt || null });
+    log({
+      level: 'info', actor, action: 'episode.step', entityType: 'episode', entityId: e.id,
+      message: `Шаг «${step}» запущен вручную`, meta: { step },
+    });
+  } else if (action === 'revise') {
+    // переписать сценарий заново, сохранив идею и канал: правки текста — самая
+    // частая операция в контрольном режиме
+    dropJobs();
+    touchEpisode(e.id, {
+      script_id: null, scenes: '[]', description: '', hashtags: '[]', gate: null,
+      status: 'queued', stage: 'idea', progress: 4, error: null, video_path: null, video_bytes: null, cover_paths: null,
+    });
+    enqueue('episode.prepare', { episodeId: e.id }, { delayMs: 400, priority: 3, dedupeKey: `prepare:${e.id}` });
+    log({ level: 'info', actor, action: 'episode.revise', entityType: 'episode', entityId: e.id, message: 'Сценарий переписывается заново' });
+  } else if (action === 'set_control') {
+    const mode = String(req.body?.control || '');
+    touchEpisode(e.id, { control: CONTROL_MODES.includes(mode) ? mode : null });
+    log({
+      level: 'info', actor, action: 'episode.control', entityType: 'episode', entityId: e.id,
+      message: mode ? `Режим ролика: ${CONTROL_LABELS[mode] || mode}` : 'Ролик наследует режим канала',
+      meta: { control: mode || null },
+    });
   } else if (action === 'publish_now') {
+    // «опубликовать сейчас» на шаге сценария/озвучки невозможен: файла ещё нет.
+    // Вместо тихой ошибки продолжаем конвейер с текущего шага.
+    if (!e.video_path || e.gate === 'script' || e.gate === 'voice') {
+      advanceEpisode(e.id);
+      log({
+        level: 'info', actor, action: 'episode.step', entityType: 'episode', entityId: e.id,
+        message: 'Публикация недоступна до рендера — ролик продолжен с текущего шага', meta: { gate: e.gate },
+      });
+      return res.json({ ok: true, episode: episodeRow(db.prepare('SELECT * FROM episodes WHERE id = ?').get(e.id)) });
+    }
     touchEpisode(e.id, { status: 'scheduled', scheduled_at: nowIso(), error: null, autopilot: 1 });
     enqueue('episode.publish', { episodeId: e.id }, { delayMs: 1200, priority: 1 });
     log({ level: 'success', actor, action: 'episode.publish_now', entityType: 'episode', entityId: e.id, message: 'Публикация запущена вручную сейчас' });
@@ -789,14 +885,27 @@ api.delete('/episodes/:id', (req, res) => {
 
 // ─── Конвейер ───────────────────────────────────────────────────────────────
 api.post('/pipeline/run', async (req, res) => {
-  const { projectId, count = 3, startInMinutes = 3 } = req.body || {};
+  const { projectId, count = 3, startInMinutes = 3, accountId = null } = req.body || {};
   const project = db.prepare('SELECT * FROM projects WHERE id = ?').get(projectId);
   if (!project) return res.status(404).json({ error: 'project_not_found' });
+  if (accountId && !db.prepare('SELECT 1 x FROM accounts WHERE id = ?').get(accountId)) {
+    return res.status(404).json({ error: 'account_not_found', message: 'Канал не найден' });
+  }
+  const control = String(req.body?.control || '');
   const created = [];
   for (let i = 0; i < clamp(num(count, 3), 1, 10); i++) {
     const idea = db.prepare("SELECT * FROM ideas WHERE project_id = ? AND status = 'new' ORDER BY score DESC LIMIT 1").get(projectId);
     const scheduledAt = i === 0 ? addMinutes(nowIso(), num(startInMinutes, 3)) : nextSlot(projectId);
-    created.push(createEpisode({ projectId, ideaId: idea?.id || null, scheduledAt }));
+    const ep = createEpisode({ projectId, ideaId: idea?.id || null, accountId, scheduledAt });
+    if (CONTROL_MODES.includes(control)) {
+      touchEpisode(ep.id, { control });
+      // ручной режим не должен успеть сделать первый шаг до ответа API
+      if (control === 'manual') {
+        touchEpisode(ep.id, { status: 'review', gate: 'script' });
+        db.prepare("UPDATE jobs SET status = 'done' WHERE status = 'pending' AND payload LIKE ?").run(`%${ep.id}%`);
+      }
+    }
+    created.push(getEpisode(ep.id));
   }
   log({ level: 'success', actor: 'user', action: 'pipeline.run', entityType: 'project', entityId: projectId, message: `Конвейер запущен: ${created.length} ролика в очереди`, meta: { count: created.length } });
   res.status(201).json({ started: created.length, episodes: created.map(episodeRow) });
@@ -868,13 +977,14 @@ api.post('/accounts', (req, res) => {
   }
   const platform = b.platform || 'reels';
   const projectId = b.project_id && db.prepare('SELECT id FROM projects WHERE id = ?').get(b.project_id) ? b.project_id : null;
-  db.prepare(`INSERT INTO accounts (id, platform, handle, display_name, avatar_hue, status, daily_limit, min_gap_min, window_start, window_end, timezone, quality, notes, project_id, created_at, updated_at)
-    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
+  const mode = CONTROL_MODES.includes(String(b.control_mode || '')) ? String(b.control_mode) : null;
+  db.prepare(`INSERT INTO accounts (id, platform, handle, display_name, avatar_hue, status, daily_limit, min_gap_min, window_start, window_end, timezone, quality, notes, project_id, control_mode, created_at, updated_at)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
     .run(id, platform, String(b.handle).replace(/^@/, ''), String(b.display_name || b.handle).replace(/^@/, ''),
       num(b.avatar_hue, Math.floor(Math.random() * 360)), String(b.status || 'warmup'),
       clamp(num(b.daily_limit, 3), 1, 10), clamp(num(b.min_gap_min, 90), 15, 720),
       String(b.window_start || '09:00'), String(b.window_end || '23:00'), String(b.timezone || 'Europe/Moscow'),
-      clamp(num(b.quality, 70), 0, 100), String(b.notes || ''), projectId, ts, ts);
+      clamp(num(b.quality, 70), 0, 100), String(b.notes || ''), projectId, mode, ts, ts);
   log({ level: 'success', actor: 'user', action: 'account.added', entityType: 'account', entityId: id, message: `Аккаунт @${String(b.handle).replace(/^@/, '')} добавлен (${b.platform || 'reels'})` });
   res.status(201).json(accountRow(db.prepare('SELECT * FROM accounts WHERE id = ?').get(id)));
 });
@@ -925,6 +1035,10 @@ api.patch('/accounts/:id', (req, res) => {
   }
   if ('platform' in (req.body || {}) && ['reels', 'tiktok', 'youtube'].includes(req.body.platform)) patch.platform = req.body.platform;
   if ('persona' in (req.body || {})) patch.persona = JSON.stringify(req.body.persona || {});
+  if ('control_mode' in (req.body || {})) {
+    const mode = String(req.body.control_mode || '');
+    patch.control_mode = CONTROL_MODES.includes(mode) ? mode : null; // пустая строка = наследовать
+  }
   if (patch.status === 'blocked' && !patch.blocked_until) patch.blocked_until = addDays(nowIso(), 7);
   if (patch.status && patch.status !== 'blocked') patch.blocked_until = null;
   db.prepare(`UPDATE accounts SET ${Object.keys(patch).map((k) => `${k} = @${k}`).join(', ')} WHERE id = @id`).run({ ...patch, id: a.id });
@@ -2103,7 +2217,7 @@ api.get('/settings', (_req, res) => res.json({ ...getSettings(), providers: prov
 
 api.patch('/settings', (req, res) => {
   const allowed = [
-    'autopilot_global', 'manual_review', 'risk_threshold', 'max_daily_per_account', 'timezone',
+    'autopilot_global', 'manual_review', 'control_mode', 'cross_channel_warn', 'risk_threshold', 'max_daily_per_account', 'timezone',
     // площадки
     'tiktok_audited', 'tiktok_privacy', 'youtube_audited', 'ai_label', 'ad_label', 'min_viral_score', 'ads_enabled',
     // деньги и себестоимость
@@ -2114,6 +2228,9 @@ api.patch('/settings', (req, res) => {
   ];
   const patch = {};
   for (const k of allowed) if (k in (req.body || {})) patch[k] = String(req.body[k]);
+  // режим контроля — только из известного набора: иначе сломанный клиент
+  // запишет что угодно и конвейер начнёт вести себя непредсказуемо
+  if ('control_mode' in patch && !CONTROL_MODES.includes(patch.control_mode)) delete patch.control_mode;
   const next = setSettings(patch);
   log({ level: 'info', actor: 'user', action: 'settings.updated', entityType: 'settings', message: 'Настройки конвейера изменены', meta: patch });
   res.json(next);

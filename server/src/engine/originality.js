@@ -60,10 +60,15 @@ export function hookText(episode) {
   return String(scenes?.[0]?.text || episode?.title || '');
 }
 
-function corpusFor({ projectId = null, accountId = null, excludeId = null, limit = 60 }) {
+function corpusFor({ projectId = null, accountId = null, excludeId = null, limit = 60, otherChannels = false }) {
   const where = [`status IN ('published','scheduled','ready','review','generating')`];
   const args = [];
-  if (accountId) { where.push('account_id = ?'); args.push(accountId); }
+  if (otherChannels) {
+    // ролики СОСЕДНИХ каналов портфеля: один бренд не должен выпускать одно и
+    // то же на пяти каналах — площадки видят в этом ферму, а зритель — копию
+    if (projectId) { where.push('project_id = ?'); args.push(projectId); }
+    if (accountId) { where.push('COALESCE(account_id, \'\') <> ?'); args.push(accountId); }
+  } else if (accountId) { where.push('account_id = ?'); args.push(accountId); }
   else if (projectId) { where.push('project_id = ?'); args.push(projectId); }
   if (excludeId) { where.push('id <> ?'); args.push(excludeId); }
   args.push(limit);
@@ -78,11 +83,11 @@ function corpusFor({ projectId = null, accountId = null, excludeId = null, limit
  * Проверка текста против недавних роликов канала.
  * Возвращает максимум сходства, ближайший ролик и уровень риска.
  */
-export function check({ text = '', title = '', hook = '', projectId = null, accountId = null, excludeId = null, corpus = null } = {}) {
+export function check({ text = '', title = '', hook = '', projectId = null, accountId = null, excludeId = null, corpus = null, otherChannels = false } = {}) {
   const settings = getSettings();
   const warn = Number(settings.originality_warn) || 0.5;
   const block = Number(settings.originality_block) || 0.72;
-  const rows = Array.isArray(corpus) ? corpus : corpusFor({ projectId, accountId, excludeId });
+  const rows = Array.isArray(corpus) ? corpus : corpusFor({ projectId, accountId, excludeId, otherChannels });
   const mine = shingles(text);
   const hookMine = shingles(hook, 2);
   let best = null;
@@ -133,6 +138,35 @@ export function evaluateEpisode(episodeId, { persist = true } = {}) {
     accountId: episode.account_id,
     excludeId: episode.id,
   });
+  // пересечение с другими каналами портфеля: своя история — ещё не всё,
+  // один бренд не должен повторять себя на разных каналах
+  let cross = null;
+  if (episode.project_id && episode.account_id) {
+    const settings = getSettings();
+    const warn = Number(settings.cross_channel_warn) || 0.55;
+    const other = check({
+      text: scriptText(episode),
+      title: episode.title,
+      hook: hookText(episode),
+      projectId: episode.project_id,
+      accountId: episode.account_id,
+      excludeId: episode.id,
+      otherChannels: true,
+    });
+    if (other.compared) {
+      const handle = other.best
+        ? db.prepare('SELECT handle FROM accounts WHERE id = (SELECT account_id FROM episodes WHERE id = ?)').get(other.best.id)?.handle
+        : null;
+      cross = {
+        score: other.score,
+        level: other.score >= warn ? 'warn' : 'ok',
+        handle: handle || null,
+        title: other.best?.title || null,
+        episodeId: other.best?.id || null,
+      };
+    }
+  }
+  result.cross = cross;
   if (persist) {
     db.prepare('UPDATE episodes SET originality = ?, originality_meta = ? WHERE id = ?')
       .run(Math.round(result.score * 100), JSON.stringify(result), episode.id);
