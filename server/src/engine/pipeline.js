@@ -117,6 +117,31 @@ export function advanceEpisode(episodeId, { to = null, scheduleAt = null } = {})
   return getEpisode(episodeId);
 }
 
+/**
+ * Переписывает сценарий с нуля, сохраняя идею, канал и расписание.
+ * Всё, что посчитано по старому тексту (вирусный скор, оригинальность,
+ * комплаенс, креатив, паспорт ИИ, файлы), удаляется: иначе интерфейс
+ * показывает оценки ролика, которого больше нет.
+ */
+export function reviseEpisode(episodeId) {
+  const episode = getEpisode(episodeId);
+  if (!episode) return null;
+  db.prepare("UPDATE jobs SET status = 'done' WHERE status IN ('pending','running') AND payload LIKE ?").run(`%${episodeId}%`);
+  touchEpisode(episodeId, {
+    script_id: null, scenes: '[]', description: '', hashtags: '[]', gate: null,
+    status: 'queued', stage: 'idea', progress: STAGE_PROGRESS.idea, error: null, attempts: 0,
+    video_path: null, video_bytes: null, cover_paths: null, media_pruned_at: null,
+    creative: null, ai_meta: '{}', originality: 0, originality_meta: '{}',
+    viral: 0, viral_meta: null, compliance: null,
+  });
+  enqueue('episode.prepare', { episodeId }, { delayMs: 400, priority: 3, dedupeKey: `prepare:${episodeId}` });
+  log({
+    level: 'info', actor: 'user', action: 'episode.revise', entityType: 'episode', entityId: episodeId,
+    message: 'Сценарий переписывается заново',
+  });
+  return getEpisode(episodeId);
+}
+
 export function touchEpisode(id, patch) {
   const fields = { ...patch, updated_at: nowIso() };
   const keys = Object.keys(fields);
@@ -756,6 +781,13 @@ registerHandler('episode.publish', async ({ episodeId }) => {
     log({ level: 'warn', actor: 'engine', action: 'publish.skipped', entityType: 'episode', entityId: episodeId, message: `Публикация отменена: статус «${episode.status}»` });
     return;
   }
+  // страховка: ролик, который ждёт человека на шаге, не публикуется, даже если
+  // по какой-то причине оказался в расписании
+  if (episode.gate) {
+    touchEpisode(episodeId, { status: 'review' });
+    log({ level: 'warn', actor: 'engine', action: 'publish.skipped', entityType: 'episode', entityId: episodeId, message: `Публикация отменена: ролик ждёт решения (${episode.gate})` });
+    return;
+  }
   const project = getProject(episode.project_id);
   const product = getProduct(episode.product_id) || activeProduct(episode.project_id);
   const settings = getSettings();
@@ -932,7 +964,7 @@ registerHandler('episode.publish', async ({ episodeId }) => {
   }
 
   if (created.length && !remaining.length) {
-    episode = touchEpisode(episodeId, { status: 'published', stage: 'published', published_at: nowIso(), progress: 100, error: null });
+    episode = touchEpisode(episodeId, { status: 'published', stage: 'published', published_at: nowIso(), progress: 100, error: null, gate: null });
     log({
       level: 'success', actor: 'publisher', action: 'episode.published', entityType: 'episode', entityId: episodeId,
       message: `Опубликовано: «${episode.title}» — ${new Set(targets.map((t) => t.platform)).size} площадк${targets.length > 1 ? 'и' : 'а'}, ${created.length} публикаци${created.length > 1 ? 'и' : 'я'}`,

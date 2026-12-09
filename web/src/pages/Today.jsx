@@ -2,7 +2,7 @@ import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { useApp } from '../App.jsx';
 import Icon from '../components/Icons.jsx';
-import { Badge, Progress } from '../components/ui.jsx';
+import { Badge, Progress, useToast } from '../components/ui.jsx';
 import { fmt, money, relative } from '../lib/format.js';
 import { routeHash } from '../lib/nav.js';
 
@@ -23,6 +23,9 @@ const HOSTING_LABEL = { railway: 'Railway', render: 'Render', fly: 'Fly.io', koy
 
 export default function Today({ onLaunch }) {
   const { data, refreshLight } = useApp();
+  const toast = useToast();
+  const [waiting, setWaiting] = useState([]);
+  const [bulkBusy, setBulkBusy] = useState(false);
   const [moneyData, setMoneyData] = useState(null);
   const [audit, setAudit] = useState(null);
   const [ready, setReady] = useState(null);
@@ -39,6 +42,14 @@ export default function Today({ onLaunch }) {
   useEffect(() => {
     api.money({ days: 30 }).then(setMoneyData).catch(() => {});
   }, [data.revs?.money]);
+
+  // Ролики, которые стоят на шаге и ждут человека. Список маленький (только
+  // review), поэтому тянем его вместе с изменением эпизодов, а не по таймеру.
+  useEffect(() => {
+    api.episodes({ status: 'review', light: 1, limit: 30 })
+      .then((rows) => setWaiting((rows || []).filter((e) => e.gate)))
+      .catch(() => {});
+  }, [data.revs?.episodes]);
 
   const settings = data.settings || {};
   const isDemo = (settings.mode || 'demo') !== 'live';
@@ -212,6 +223,77 @@ export default function Today({ onLaunch }) {
       </div>
 
       {/* ── Что мешает + что происходит ─────────────────────────────────── */}
+      {waiting.length > 0 && (
+        <div className="card pad-lg" style={{ marginBottom: 16 }}>
+          <div className="card-head">
+            <div>
+              <h2>Ждут вашего решения</h2>
+              <p>Пошаговый режим остановил ролики — каждый продолжит с того же места</p>
+            </div>
+            <Badge tone="warn" dot>{waiting.length}</Badge>
+          </div>
+          <div className="col" style={{ gap: 6 }}>
+            {waiting.slice(0, 6).map((e) => {
+              const GATE = { script: 'сценарий', voice: 'озвучка', ready: 'публикация' };
+              const short = GATE[e.gate] || 'шаг';
+              return (
+                <div key={e.id} className="row-between" style={{ gap: 10, padding: '8px 10px', border: '1px solid var(--line)', borderRadius: 10 }}>
+                  <div style={{ minWidth: 0 }}>
+                    <div className="truncate" style={{ fontSize: 12, fontWeight: 600 }}>{e.title}</div>
+                    <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2 }}>
+                      остановлен на шаге «{short}» · {e.project_name}{e.controlLabel ? ` · ${e.controlLabel.toLowerCase()}` : ''}
+                    </div>
+                  </div>
+                  <div className="row" style={{ gap: 6, flex: 'none' }}>
+                    <a className="btn btn-ghost btn-sm" href={routeHash('create', 'queue')} title="Открыть карточку"><Icon name="film" size={12} /></a>
+                    <button className="btn btn-soft btn-sm" disabled={bulkBusy}
+                      onClick={async () => {
+                        try {
+                          await api.episodeAction(e.id, 'approve');
+                          toast.push({ tone: 'success', title: 'Шаг одобрен', text: e.gate === 'ready' ? 'Ролик уйдёт в расписание' : 'Конвейер пошёл дальше' });
+                          refreshLight();
+                          setWaiting((list) => list.filter((x) => x.id !== e.id));
+                        } catch (err) { toast.push({ tone: 'error', title: 'Не получилось', text: err.message }); }
+                      }}>
+                      <Icon name="check" size={12} />Одобрить {short}
+                    </button>
+                  </div>
+                </div>
+              );
+            })}
+          </div>
+          <div className="row-between wrap" style={{ gap: 8, marginTop: 12 }}>
+            <span style={{ fontSize: 10.5, color: 'var(--muted)' }}>
+              Одобрение не публикует ролик мгновенно: он идёт в ближайший слот канала.
+            </span>
+            <div className="row" style={{ gap: 6 }}>
+              {[
+                { gate: 'script', label: 'сценарии', text: 'Озвучка и монтаж пойдут сами' },
+                { gate: 'voice', label: 'озвучки', text: 'Соберём видео и покажем перед публикацией' },
+              ].map(({ gate, label, text }) => {
+                const n = waiting.filter((w) => w.gate === gate).length;
+                if (!n) return null;
+                return (
+                  <button key={gate} className="btn btn-sm" disabled={bulkBusy} onClick={async () => {
+                    setBulkBusy(true);
+                    try {
+                      const r = await api.bulkApprove({ action: 'approve', gate, limit: 25 });
+                      toast.push({ tone: 'success', title: `Одобрено: ${r.done}`, text });
+                      refreshLight();
+                      setWaiting((list) => list.filter((x) => x.gate !== gate));
+                    } catch (err) { toast.push({ tone: 'error', title: 'Не получилось', text: err.message }); }
+                    finally { setBulkBusy(false); }
+                  }}>
+                    <Icon name="zap" size={12} />Одобрить все {label} ({n})
+                  </button>
+                );
+              })}
+              <a className="btn btn-ghost btn-sm" href={routeHash('create', 'queue')}>Вся очередь<Icon name="chevronRight" size={12} /></a>
+            </div>
+          </div>
+        </div>
+      )}
+
       <div className="page-grid grid-2-1">
         <div className="card pad-lg">
           <div className="card-head">

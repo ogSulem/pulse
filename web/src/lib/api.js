@@ -122,6 +122,7 @@ export const api = {
   createEpisode: (payload) => request('/episodes', { method: 'POST', body: payload }),
   updateEpisode: (id, payload) => request(`/episodes/${id}`, { method: 'PATCH', body: payload }),
   episodeAction: (id, action, extra = {}) => request(`/episodes/${id}/action`, { method: 'POST', body: { action, ...extra } }),
+  bulkApprove: (payload) => request('/episodes/bulk', { method: 'POST', body: payload }),
   deleteEpisode: (id) => request(`/episodes/${id}`, { method: 'DELETE' }),
 
   pipelineStatus: () => request('/pipeline/status'),
