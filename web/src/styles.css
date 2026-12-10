@@ -1025,6 +1025,30 @@ table.tbl { width: 100%; border-collapse: collapse; font-size: 12.5px; }
   font-size: 11.5px;
   line-height: 1.5;
 }
+/* Нет сети: полоса липнет к верху окна поверх панели. Она не перекрывает
+   кнопки (высота 32 px и z-index ниже тостов), но видна на любом экране. */
+.offline-strip {
+  position: fixed;
+  top: 0;
+  left: 0;
+  right: 0;
+  z-index: 60;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 8px;
+  padding: 8px 14px;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -.01em;
+  color: #2a1a05;
+  background: linear-gradient(90deg, #f5b544, #f7a838);
+  box-shadow: 0 2px 14px rgba(0, 0, 0, .3);
+  animation: offline-in .22s ease-out;
+}
+@keyframes offline-in { from { transform: translateY(-100%); } to { transform: translateY(0); } }
+@media (prefers-reduced-motion: reduce) { .offline-strip { animation: none; } }
+
 .demo-strip b { color: var(--text); }
 .demo-strip code { font-family: var(--mono, ui-monospace, monospace); font-size: 10.5px; color: var(--violet-2); }
 .demo-strip .link-btn { margin-left: auto; white-space: nowrap; }

@@ -17,7 +17,7 @@ import {
   payCampaign, attachCampaign, pickCampaign, autofillCampaigns, disclosureFor, decorateCaption,
 } from '../engine/ads.js';
 import { providers } from '../providers/index.js';
-import { moneySummary, transparency, recordClick, recordConversion, simulateTraffic, rpmFor } from '../engine/money.js';
+import { moneySummary, moneySummaryCached, transparency, recordClick, recordConversion, simulateTraffic, rpmFor } from '../engine/money.js';
 import {
   portfolio, accountPlaybook, trendRadar, hookLab, retentionPlan, monetizationPlan, publishGate,
   contentPlan, platformKnowledge, platformAudit, PLATFORM_PLAYBOOK,
@@ -144,8 +144,11 @@ const episodeCard = (e) => {
   const control = resolveControl(e);
   return {
     ...e,
-    // в списке нужен автор текста (модель или шаблон), а не весь паспорт ИИ
-    author: scriptAuthor(e.ai_meta),
+    // В списке нужен автор текста, а не весь паспорт ИИ — но у модели он был
+    // объектом {label, short, model, source}, и на 120 карточках это 9,6 кБ
+    // почти одинаковых данных. Отправляем короткую подпись, а полный паспорт
+    // отдаёт /episodes/:id, когда ролик открывают.
+    author: (() => { const a = scriptAuthor(e.ai_meta); return typeof a === 'string' ? a : (a?.short || a?.label || ''); })(),
     ai_meta: undefined,
     cover_paths: parseJson(e.cover_paths, {}),
     // пустой {} значит «проверку ещё не делали», а не «нарушение» — иначе бейдж
@@ -678,6 +681,30 @@ api.patch('/scripts/:id', (req, res) => {
   res.json({ ...updated, scenes: parseJson(updated.scenes, []), hashtags: parseJson(updated.hashtags, []) });
 });
 
+// ─── «Сегодня»: один стартовый экран одним запросом ────────────────────────
+// Панель открывается на «Сегодня», и этот экран тянул четыре запроса подряд
+// (/money, /episodes?status=review, /growth/audit, /ai/chain), а на медленном
+// мобильном канале четыре параллельных запроса делят одну полосу и держат
+// спиннер. Здесь то же самое, но одним ответом: деньги за 30 дней, очередь
+// «ждут вашего шага», сводка роста и состояние ИИ. Всё остальное (полный
+// bootstrap, вкладки) остаётся как было — это экран, а не второй API.
+api.get('/today', (_req, res) => {
+  const reviewRows = db.prepare(`SELECT * FROM episodes WHERE status = 'review' ORDER BY created_at ASC LIMIT 30`).all();
+  const waiting = reviewRows.filter((e) => e.gate).map(episodeRow).map((e) => ({
+    id: e.id, title: e.title, gate: e.gate, stage: e.stage, platform: e.platform,
+    channel: e.channel_name || e.handle || '', updated_at: e.updated_at, error: e.error || null,
+  }));
+  res.json({
+    money: moneySummaryCached({ days: 30 }),
+    waiting,
+    // сводка роста считается тяжелее остального (агрегаты по публикациям), но
+    // она нужна только блоку «что мешает»; при сбое экран не должен падать
+    audit: (() => { try { return platformAudit(); } catch { return null; } })(),
+    pipeline: pipelineSnapshot(),
+    revs: liveRevs().revs,
+  });
+});
+
 // ─── Эпизоды ────────────────────────────────────────────────────────────────
 api.get('/episodes', (req, res) => {
   const { status, projectId, light } = req.query;
@@ -1148,7 +1175,11 @@ api.get('/channels/meta', (_req, res) => {
 // Если сервис недоступен — отдаём JSON с объяснением, а не пустой звук.
 api.get('/channels/voice-preview', async (req, res) => {
   const out = await voicePreview({ voiceId: req.query.voice, rate: num(req.query.rate, 0) });
-  if (!out.ok) return res.status(503).json({ error: out.reason, message: out.message, voice: out.voice });
+  if (!out.ok) {
+    // Retry-After — чтобы клиент не долбил провайдера, который только что отказал
+    if (out.retryInSec) res.set('Retry-After', String(out.retryInSec));
+    return res.status(503).json({ error: out.reason, message: out.message, voice: out.voice, retryInSec: out.retryInSec || null });
+  }
   res.set('Content-Type', 'audio/mpeg');
   res.set('Cache-Control', 'private, max-age=3600');
   res.send(out.buffer);
@@ -1713,6 +1744,12 @@ api.post('/abtest/evaluate', (_req, res) => {
 });
 
 // ─── Аналитика ──────────────────────────────────────────────────────────────
+// Аналитика — самый тяжёлый экран (шесть агрегатов по metrics_daily, ~200 мс).
+// Метрики обновляются сборщиком раз в 20 с, поэтому 5-секундный кеш не врёт,
+// а панель, открытая на этом экране, перестаёт блокировать цикл событий.
+const analyticsCache = new Map();
+const ANALYTICS_TTL_MS = 5000;
+
 api.get('/analytics/overview', (req, res) => {
   const days = clamp(num(req.query.days, 14), 3, 90);
   const projectId = req.query.projectId && req.query.projectId !== 'all' ? req.query.projectId : null;
@@ -1812,7 +1849,7 @@ api.get('/analytics/overview', (req, res) => {
     GROUP BY pb.episode_id HAVING a_views IS NOT NULL AND b_views IS NOT NULL
     ORDER BY (COALESCE(a_views,0) + COALESCE(b_views,0)) DESC LIMIT 6`).all(since, today, ...params);
 
-  res.json({
+  const payload = {
     days,
     totals: {
       ...totals,
@@ -1846,7 +1883,14 @@ api.get('/analytics/overview', (req, res) => {
       const worst = Math.min(a, b);
       return { ...r, winner, lift: worst ? Math.round(((best - worst) / worst) * 100) : 0, deltaPct: a ? Math.round(((b - a) / a) * 1000) / 10 : 0 };
     }),
-  });
+  };
+  // тот же приём, что и в деньгах: срез просмотров, а не общий rev
+  const key = `${days}|${projectId || ''}|${liveRevs().revs.money}|${liveRevs().revs.episodes}`;
+  const hit = analyticsCache.get(key);
+  if (hit && Date.now() - hit.at < ANALYTICS_TTL_MS) return res.json(hit.value);
+  if (analyticsCache.size > 24) analyticsCache.clear();
+  analyticsCache.set(key, { at: Date.now(), value: payload });
+  res.json(payload);
 });
 
 api.get('/analytics/publications', (req, res) => {
@@ -1893,7 +1937,9 @@ api.get('/money', (req, res) => {
   const days = clamp(num(req.query.days, 30), 1, 365);
   const projectId = req.query.projectId && req.query.projectId !== 'all' ? req.query.projectId : null;
   if (req.query.simulate === '1') simulateTraffic({ budget: 500 });
-  res.json(moneySummary({ days, projectId }));
+  // кеш на 5 секунд: отчёт тяжёлый, а метрики приходят сборщиком раз в 20 с.
+  // Двадцать одновременных открытий экрана больше не занимают цикл событий.
+  res.json(moneySummaryCached({ days, projectId }));
 });
 
 // ─── Живой лимит площадки ──────────────────────────────────────────────────
@@ -2377,7 +2423,17 @@ api.get('/backup', (_req, res) => {
   Object.assign(dump, dump.data);
   log({ level: 'info', actor: 'user', action: 'backup.export', message: `Выгружен бэкап данных: ${BACKUP_TABLES.length} таблиц` });
   res.set('Content-Disposition', `attachment; filename="pulse-backup-${nowIso().slice(0, 10)}.json"`);
-  res.json(dump);
+  // Сериализуем в строку один раз и отдаём буфером: на большой базе res.json
+  // строил строку синхронно, и весь сервер (очередь, рендер, API) ждал дампа
+  // сотни миллисекунд. Так хотя бы JSON.stringify уходит в один вызов, а ответ
+  // уходит как есть; для 100 МБ дампа это всё ещё память, поэтому размер честно
+  // ограничиваем — полную базу отдаёт /backup/db (файл, без сериализации).
+  const body = Buffer.from(JSON.stringify(dump), 'utf8');
+  if (body.length > 64 * 1024 * 1024) {
+    return res.status(413).json({ error: 'too_large', message: 'Дамп больше 64 МБ — скачайте копию базы: /api/backup/db' });
+  }
+  res.set('Content-Type', 'application/json; charset=utf-8');
+  res.send(body);
 });
 
 // Копия самой базы: это то, что реально восстанавливается — файл кладётся

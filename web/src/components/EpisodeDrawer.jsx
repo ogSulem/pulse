@@ -418,7 +418,7 @@ export default function EpisodeDrawer({ episodeId, onClose, onChange }) {
                 </div>
               ) : (
                 <div className="cover" style={{ width: 92, flex: 'none' }}>
-                  <img src={data.cover_paths?.A || api.coverUrl(data.cover_seed, data.title, data.format, '&i=0')} alt="" />
+                  <img loading="lazy" decoding="async" src={data.cover_paths?.A || api.coverUrl(data.cover_seed, data.title, data.format, '&i=0')} alt="" />
                 </div>
               )}
               <div style={{ minWidth: 0, flex: 1 }}>

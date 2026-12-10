@@ -1,31 +1,40 @@
-import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
+import React, { createContext, lazy, Suspense, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react';
 import { api, getToken, setToken } from './lib/api.js';
 import Icon, { Logo } from './components/Icons.jsx';
-import { Badge, ToastProvider, useToast } from './components/ui.jsx';
+import { ToastProvider, useToast } from './components/ui.jsx';
 import { plural } from './lib/format.js';
 import { SECTIONS, resolveRoute, routeHash, sectionById } from './lib/nav.js';
-import Login from './pages/Login.jsx';
+
+// Экраны грузятся по требованию. Раньше все двадцать страниц лежали в одном
+// файле на 481 кБ, и телефон скачивал «Сериалы», «Рекламу» и «Журнал» до того,
+// как человек увидел первый экран. Теперь в стартовом файле — оболочка и
+// «Сегодня», остальное подтягивается при переходе (и кешируется навсегда).
+// Suspense-заглушка не «прыгает»: у неё та же высота, что у страницы.
+const page = (load) => lazy(load);
+const Login = page(() => import('./pages/Login.jsx'));
+// «Сегодня» — стартовый экран: его тянем сразу, чтобы первый экран не ждал
+// лишнего круга сети. Остальные вкладки — по требованию.
 import Today from './pages/Today.jsx';
-import Studio from './pages/Studio.jsx';
-import Queue from './pages/Queue.jsx';
-import Calendar from './pages/Calendar.jsx';
-import Series from './pages/Series.jsx';
-import Clips from './pages/Clips.jsx';
-import Projects from './pages/Projects.jsx';
-import Analytics from './pages/Analytics.jsx';
-import Money from './pages/Money.jsx';
-import Growth from './pages/Growth.jsx';
-import Desk from './pages/Desk.jsx';
-import Competitors from './pages/Competitors.jsx';
-import Monetization from './pages/Monetization.jsx';
-import Accounts from './pages/Accounts.jsx';
-import Transparency from './pages/Transparency.jsx';
-import Products from './pages/Products.jsx';
-import Ads from './pages/Ads.jsx';
-import Logs from './pages/Logs.jsx';
-import Settings from './pages/Settings.jsx';
-import HostingCard from './components/HostingCard.jsx';
-import LaunchModal from './components/LaunchModal.jsx';
+const Studio = page(() => import('./pages/Studio.jsx'));
+const Queue = page(() => import('./pages/Queue.jsx'));
+const Calendar = page(() => import('./pages/Calendar.jsx'));
+const Series = page(() => import('./pages/Series.jsx'));
+const Clips = page(() => import('./pages/Clips.jsx'));
+const Projects = page(() => import('./pages/Projects.jsx'));
+const Analytics = page(() => import('./pages/Analytics.jsx'));
+const Money = page(() => import('./pages/Money.jsx'));
+const Growth = page(() => import('./pages/Growth.jsx'));
+const Desk = page(() => import('./pages/Desk.jsx'));
+const Competitors = page(() => import('./pages/Competitors.jsx'));
+const Monetization = page(() => import('./pages/Monetization.jsx'));
+const Accounts = page(() => import('./pages/Accounts.jsx'));
+const Transparency = page(() => import('./pages/Transparency.jsx'));
+const Products = page(() => import('./pages/Products.jsx'));
+const Ads = page(() => import('./pages/Ads.jsx'));
+const Logs = page(() => import('./pages/Logs.jsx'));
+const Settings = page(() => import('./pages/Settings.jsx'));
+const HostingCard = lazy(() => import('./components/HostingCard.jsx'));
+const LaunchModal = lazy(() => import('./components/LaunchModal.jsx'));
 
 // Пятнадцать пунктов в сайдбаре — это не удобство, а ежедневный поиск «где что
 // лежит». Меню теперь из пяти разделов (см. lib/nav.js), внутри раздела —
@@ -58,6 +67,17 @@ const AppCtx = createContext(null);
 export const useApp = () => useContext(AppCtx);
 
 const currentRoute = () => resolveRoute(window.location.hash);
+
+// Заглушка на время загрузки куска: держит высоту и не даёт экрану «схлопнуться».
+// Без неё переход на тяжёлую вкладку выглядел как мигание пустоты.
+function PageFallback() {
+  return (
+    <div className="page">
+      <div className="page-grid grid-4">{[0, 1, 2, 3].map((i) => <div className="skeleton" key={i} style={{ height: 108 }} />)}</div>
+      <div className="skeleton" style={{ height: 300 }} />
+    </div>
+  );
+}
 
 // Хостинг — отдельная вкладка настроек: это разовая проверка, а не ежедневный
 // экран. Раньше она стояла в Студии рядом с «Запустить» и мешала.
@@ -134,7 +154,7 @@ function Shell({ data, refresh, refreshLight, loading }) {
     'settings/hosting': <SettingsHosting />,
     'settings/logs': <Logs />,
   };
-  const page = screens[`${route.section}/${route.tab}`] || screens['today/today'];
+  const screen = screens[`${route.section}/${route.tab}`] || screens['today/today'];
 
   const queue = data.pipeline?.queue || {};
 
@@ -294,17 +314,30 @@ function Shell({ data, refresh, refreshLight, loading }) {
             <div className="skeleton" style={{ height: 320 }} />
           </div>
         ) : (
-          page
+          <Suspense fallback={<PageFallback />}>{screen}</Suspense>
         )}
       </div>
 
-      <LaunchModal open={launch} onClose={() => setLaunch(false)} onDone={() => { refresh(); window.location.hash = '#/create/queue'; }} />
+      <Suspense fallback={null}>
+        <LaunchModal open={launch} onClose={() => setLaunch(false)} onDone={() => { refresh(); window.location.hash = '#/create/queue'; }} />
+      </Suspense>
     </div>
   );
 }
 
 export default function App() {
   const [authed, setAuthed] = useState(Boolean(getToken()));
+  // Обрыв связи видно сразу, а не через «Нет связи» на действии. Телефон в
+  // метро теряет сеть на минуту — без полосы человек думает, что сломалась
+  // панель, и начинает её перезагружать.
+  const [online, setOnline] = useState(typeof navigator === 'undefined' ? true : navigator.onLine);
+  useEffect(() => {
+    const up = () => setOnline(true);
+    const down = () => setOnline(false);
+    window.addEventListener('online', up);
+    window.addEventListener('offline', down);
+    return () => { window.removeEventListener('online', up); window.removeEventListener('offline', down); };
+  }, []);
   // Срезы, которые сервер обновляет по отдельности (см. GET /api/live).
   const [data, setData] = useState({ projects: [], accounts: [], products: [], settings: {}, pipeline: {}, episodes: [], logs: [], revs: {} });
   const [loading, setLoading] = useState(true);
@@ -347,7 +380,10 @@ export default function App() {
       setLoadError('');
     } catch (err) {
       if (err.status === 401) setAuthed(false);
-      else setLoadError(err.status ? `Сервер ответил ${err.status}. ${err.message || ''}`.trim() : 'Нет связи с сервером');
+      // status 0 — наш сетевой слой (см. lib/api.js): у него уже человеческий
+      // текст («нет интернета» / «сервер не отвечает»), дублировать не нужно
+      else if (!err.status) setLoadError(err.message || 'Нет связи с сервером');
+      else setLoadError(`Сервер ответил ${err.status}. ${err.message || ''}`.trim());
     } finally {
       setLoading(false);
     }
@@ -427,15 +463,23 @@ export default function App() {
   if (!authed) {
     return (
       <ToastProvider>
-        <Login onSuccess={() => { setAuthed(true); setLoading(true); }} />
+        <Suspense fallback={<div className="login-wrap"><div className="login-card"><div className="skeleton" style={{ height: 210 }} /></div></div>}>
+          <Login onSuccess={() => { setAuthed(true); setLoading(true); }} />
+        </Suspense>
       </ToastProvider>
     );
   }
 
   return (
     <ToastProvider>
+      {!online && (
+        <div className="offline-strip" role="status">
+          <Icon name="alert" size={13} />
+          Нет сети — показываем последние данные, действия подождут подключения
+        </div>
+      )}
       <AppCtx.Provider value={value}>
-        {loadError && !data.pipeline?.queued && !data.projects.length ? (
+        {loadError && !data.projects.length ? (
           <div className="login-wrap">
             <div className="login-card" style={{ textAlign: 'center' }}>
               <div className="row" style={{ justifyContent: 'center', marginBottom: 14 }}><Logo size={34} /></div>

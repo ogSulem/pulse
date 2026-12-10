@@ -260,7 +260,7 @@ export default function Calendar() {
             {episodes.filter((e) => e.status === 'scheduled' && e.scheduled_at).sort((a, b) => new Date(a.scheduled_at) - new Date(b.scheduled_at)).slice(0, 5).map((e) => (
               <button key={e.id} onClick={() => setSelected(e.id)} className="row" style={{ background: 'none', border: 'none', padding: 0, cursor: 'pointer', gap: 10, textAlign: 'left' }}>
                 <span className="ep-cover" style={{ width: 30, aspectRatio: '9/16', borderRadius: 6, overflow: 'hidden', border: '1px solid var(--line)', flex: 'none' }}>
-                  <img src={api.coverUrl(e.cover_seed, e.title, e.format)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                  <img loading="lazy" decoding="async" src={api.coverUrl(e.cover_seed, e.title, e.format)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                 </span>
                 <span style={{ minWidth: 0, flex: 1 }}>
                   <span className="truncate" style={{ display: 'block', fontSize: 12, fontWeight: 600 }}>{e.title}</span>

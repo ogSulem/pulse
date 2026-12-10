@@ -1,6 +1,7 @@
 import './core/net.js'; // потолок времени на все исходящие запросы
 import { boot, bootBanner } from './core/boot.js';
 import express from 'express';
+import compression from 'compression';
 import path from 'node:path';
 import fs from 'node:fs';
 import { fileURLToPath } from 'node:url';
@@ -18,7 +19,7 @@ import { snapshotChannels } from './engine/monetize.js';
 import { enqueue } from './core/queue.js';
 import { recordClick, simulateTraffic } from './engine/money.js';
 import { MEDIA_DIR } from './engine/render.js';
-import { publicError, looksLikeFile } from './core/security.js';
+import { publicError, looksLikeFile, shouldCompress } from './core/security.js';
 
 const __dirname = path.dirname(fileURLToPath(import.meta.url));
 const app = express();
@@ -49,6 +50,35 @@ app.use((req, res, next) => {
   // HSTS — только когда запрос действительно пришёл по https (за Caddy).
   if (String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https' || req.secure) {
     res.set('Strict-Transport-Security', 'max-age=31536000; includeSubDomains');
+  }
+  next();
+});
+
+// ── Сжатие ─────────────────────────────────────────────────────────────────
+// Индекс панели — 481 кБ JS и 71 кБ CSS; со сжатием это 113 кБ и 19 кБ, то есть
+// первый экран на мобильном интернете грузится в четыре раза быстрее. Пакет
+// compression проверен годами и умеет главное, чего не умеет наивная обёртка
+// res.end: он решает по каждому ответу (сжимать ли), убирает Content-Length и
+// не трогает Range-запросы видео — плеер должен получать байты как есть.
+app.use(compression({
+  // уровень 6: по размеру почти как максимальный, по процессору заметно дешевле
+  level: 6,
+  // мелочь сжимать дороже, чем передать: заголовок gzip съедает экономию
+  threshold: 700,
+  filter: (req, res) => {
+    if (req.headers.range) return false;
+    const type = res.getHeader('Content-Type');
+    return shouldCompress(type);
+  },
+}));
+
+// ?token= в адресе не должен попадать в журнал запросов и в Referer. Чистим его
+// из originalUrl до маршрутизации: авторизация читает req.query.token (он уже
+// разобран express), а логи и редиректы видят адрес без секрета.
+app.use((req, _res, next) => {
+  if (req.query?.token) {
+    const clean = String(req.originalUrl || '').replace(/([?&])token=[^&]*/g, '$1').replace(/[?&]$/, '');
+    req.originalUrl = clean || req.originalUrl;
   }
   next();
 });
@@ -171,11 +201,21 @@ if ((process.env.PULSE_MODE || 'demo') !== 'live') {
   }, 1200);
 }
 
+// Таймауты HTTP. Node по умолчанию держит keep-alive 5 с, а заголовки — до
+// 60 с: на мобильном интернете «полуоткрытое» соединение висит минуту и ест
+// сокет, при этом новый запрос ждёт, пока освободится слот. Явные значения
+// снимают обе проблемы: keep-alive живёт чуть дольше опроса (6 с), но не
+// бесконечно, а запрос без заголовков обрывается за 20 с.
 const server = app.listen(PORT, '0.0.0.0', () => {
   console.log(`\n  ▲ Pulse — панель управления контент-конвейером`);
   console.log(bootBanner());
   console.log(`  → API: http://localhost:${PORT}/api/health\n`);
 });
+
+server.keepAliveTimeout = 6500;
+server.headersTimeout = 20000;
+server.requestTimeout = 120000; // долгие отчёты (backup, экспорт) не рубим
+server.timeout = 120000;
 
 // ── Планировщик: разбирает очередь и обновляет аналитику ────────────────────
 // Очередь и планировщик работают раздельно. Раньше тик ждал `drain(4)`, а рендер
@@ -198,6 +238,16 @@ const runMaintenance = () => import('./engine/housekeeping.js')
   })
   .catch((err) => log({ level: 'warn', actor: 'system', action: 'storage.prune_failed', message: String(err?.message || err) }));
 setTimeout(runMaintenance, 90 * 1000).unref();
+
+// Прогрев кешей: первое открытие аналитики считает «часы × площадки» с нуля
+// (260 мс на трёх площадках) и на это время занимает цикл событий. Считаем
+// один раз в фоне через 3 секунды после старта, когда сервер уже ответил на
+// первые запросы, — дальше кеш живёт и обновляется сам.
+setTimeout(() => {
+  import('./engine/schedule.js')
+    .then(({ scheduleInsights }) => { try { scheduleInsights(); } catch { /* демо-данных может не быть */ } })
+    .catch(() => {});
+}, 3000).unref();
 setInterval(runMaintenance, 6 * 3600 * 1000).unref();
 
 let working = false;

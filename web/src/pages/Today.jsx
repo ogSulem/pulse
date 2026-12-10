@@ -32,24 +32,33 @@ export default function Today({ onLaunch }) {
   const [chain, setChain] = useState(null);
 
   useEffect(() => {
-    api.aiChain().then(setChain).catch(() => {});
     api.deployReady().then(setReady).catch(() => {});
-    api.growthAudit().then(setAudit).catch(() => {});
   }, []);
 
-  // money перезапрашиваем только когда на сервере изменились публикации,
-  // просмотры, клики или конверсии — а не на каждый тик опроса
+  // Всё для стартового экрана — одним запросом: деньги, «ждут вашего шага»,
+  // сводка роста. Раньше это были три параллельных запроса, и на мобильном
+  // канале они делили полосу, а экран показывал скелетоны дольше, чем грузился.
+  // Перезапрашиваем только когда на сервере сдвинулись деньги, ролики или каналы.
   useEffect(() => {
-    api.money({ days: 30 }).then(setMoneyData).catch(() => {});
-  }, [data.revs?.money]);
-
-  // Ролики, которые стоят на шаге и ждут человека. Список маленький (только
-  // review), поэтому тянем его вместе с изменением эпизодов, а не по таймеру.
-  useEffect(() => {
-    api.episodes({ status: 'review', light: 1, limit: 30 })
-      .then((rows) => setWaiting((rows || []).filter((e) => e.gate)))
+    let alive = true;
+    api.today()
+      .then((res) => {
+        if (!alive || !res) return;
+        setMoneyData(res.money || null);
+        setWaiting(res.waiting || []);
+        setAudit(res.audit || null);
+        setChain((prev) => prev || null);
+      })
       .catch(() => {});
-  }, [data.revs?.episodes]);
+    return () => { alive = false; };
+  }, [data.revs?.money, data.revs?.episodes, data.revs?.channels]);
+
+  // Цепочка ИИ — отдельно: она нужна для подсказки «почему не работает текст»
+  // и почти никогда не меняется. Грузим один раз после первого экрана.
+  useEffect(() => {
+    const t = setTimeout(() => { api.aiChain().then(setChain).catch(() => {}); }, 400);
+    return () => clearTimeout(t);
+  }, []);
 
   const settings = data.settings || {};
   const isDemo = (settings.mode || 'demo') !== 'live';
