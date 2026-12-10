@@ -246,6 +246,22 @@ try {
   ok('зависшие ролики возвращаются в очередь', `восстановлено: ${n}, дублей нет`);
 } catch (err) { fail('зависшие ролики возвращаются в очередь', err); }
 
+// ── «Сегодня» одним запросом: экран не ждёт трёх кругов сети ────────────────
+try {
+  const fsx = await import('node:fs');
+  const apiSrc = fsx.readFileSync(new URL('../src/modules/api.js', import.meta.url), 'utf8');
+  const todaySrc = fsx.readFileSync(new URL('../../web/src/pages/Today.jsx', import.meta.url), 'utf8');
+  const clientSrc = fsx.readFileSync(new URL('../../web/src/lib/api.js', import.meta.url), 'utf8');
+  if (!/api\.get\('\/today'/.test(apiSrc)) throw new Error('нет маршрута /api/today');
+  if (!/today: \(\) => request\('\/today'\)/.test(clientSrc)) throw new Error('клиент не вызывает /today');
+  if (!/api\.today\(\)/.test(todaySrc)) throw new Error('экран «Сегодня» не использует сводный запрос');
+  // три старых вызова на старте больше не должны висеть на «Сегодня»
+  for (const old of ['api.money({ days: 30 })', "api.episodes({ status: 'review', light: 1, limit: 30 })", 'api.growthAudit()']) {
+    if (todaySrc.includes(old)) throw new Error(`«Сегодня» всё ещё грузит по частям: ${old}`);
+  }
+  ok('«Сегодня» одним запросом', 'деньги, очередь и сводка роста приходят вместе');
+} catch (err) { fail('«Сегодня» одним запросом', err); }
+
 // ── секреты не попадают в журнал, выгрузки и ссылки ─────────────────────────
 try {
   const { redactMeta, queryTokenAllowed, publicError, escapeCsvCell, isSecretKey } = await import('../src/core/security.js');
@@ -296,6 +312,57 @@ try {
   if (escapeCsvCell('a;b') !== '"a;b"') throw new Error('разделитель не закавычен');
   ok('секреты и выгрузки', 'журнал маскирует ключи, ?token= только на скачивание, CSV без формул');
 } catch (err) { fail('секреты и выгрузки', err); }
+
+// ── «легко»: сборка разбита на куски и сжимается ───────────────────────────
+try {
+  const fsx = await import('node:fs');
+  const { shouldCompress } = await import('../src/core/security.js');
+  const distDir = new URL('../../web/dist/', import.meta.url);
+  const assets = fsx.existsSync(new URL('assets/', distDir)) ? fsx.readdirSync(new URL('assets/', distDir)) : [];
+  const js = assets.filter((f) => f.endsWith('.js'));
+  // главный признак ленивой загрузки: кусков больше, чем «react + index»
+  if (js.length < 10) throw new Error(`сборка не разбита на экраны: всего ${js.length} js-файла`);
+  const html = fsx.readFileSync(new URL('index.html', distDir), 'utf8');
+  if (!/assets\/index-[\w-]+\.js/.test(html)) throw new Error('index.html не ссылается на входной файл');
+  // и «Сегодня» не должна грузиться отдельным шагом: это первый экран
+  if (assets.some((f) => /^Today-/.test(f))) throw new Error('«Сегодня» вынесена в отдельный кусок — первый экран ждёт лишний круг сети');
+
+  // сжимаем текст и json, не трогаем видео и шрифты
+  const must = ['text/javascript; charset=utf-8', 'text/css', 'application/json', 'image/svg+xml', 'text/csv'];
+  for (const t of must) if (!shouldCompress(t)) throw new Error(`не сжимается: ${t}`);
+  for (const t of ['video/mp4', 'image/jpeg', 'font/woff2', 'image/png', 'audio/mpeg']) {
+    if (shouldCompress(t)) throw new Error(`сжимается зря: ${t}`);
+  }
+  ok('лёгкая сборка', `${js.length} кусков по экранам, сжатие только для текста`);
+} catch (err) { fail('лёгкая сборка', err); }
+
+// ── быстрые отчёты: кеш и эпоха не отдают старые деньги ────────────────────
+try {
+  const { db, nowIso } = await import('../src/core/db.js');
+  const { moneySummaryCached, moneyEpoch } = await import('../src/engine/money.js');
+  const pub = db.prepare("SELECT id, project_id FROM publications WHERE status = 'published' LIMIT 1").get();
+  if (!pub) throw new Error('нет опубликованных роликов для проверки');
+
+  const first = moneySummaryCached({ days: 365 });
+  const t = process.hrtime.bigint();
+  const second = moneySummaryCached({ days: 365 });
+  const cachedMs = Number(process.hrtime.bigint() - t) / 1e6;
+  if (second !== first) throw new Error('кеш вернул другой объект на тех же данных');
+  if (cachedMs > 5) throw new Error(`повторный отчёт не из кеша: ${cachedMs.toFixed(1)} мс`);
+
+  // запись в источник денег обязана сдвинуть эпоху, иначе панель покажет старые цифры
+  const before = moneyEpoch();
+  const id = `cl_smoke_${Date.now()}`;
+  db.prepare('INSERT INTO clicks (id, publication_id, project_id, ts, ua, ref, ip_hash) VALUES (?, ?, ?, ?, ?, ?, ?)')
+    .run(id, pub.id, pub.project_id, nowIso(), 'smoke', '', 'x');
+  // у эпохи окно 1.5 с — ждём чуть больше, чтобы проверка была честной
+  const wait = Date.now() + 1600;
+  while (Date.now() < wait) { /* ждём окно эпохи */ }
+  const after = moneyEpoch();
+  db.prepare('DELETE FROM clicks WHERE id = ?').run(id);
+  if (before === after) throw new Error('новый клик не сдвинул эпоху денег — кеш отдаст устаревшую сводку');
+  ok('быстрые отчёты', `сводка из кеша ${cachedMs.toFixed(1)} мс; новый клик сбрасывает кеш`);
+} catch (err) { fail('быстрые отчёты', err); }
 
 // ── SPA-фолбэк не подменяет битые файлы HTML ────────────────────────────────
 try {

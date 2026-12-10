@@ -16,6 +16,7 @@
 import { db, getSettings, nowIso } from '../core/db.js';
 import { uid, num, clamp, addDays, parseJson } from '../core/utils.js';
 import { log } from '../core/logger.js';
+import { liveRevs } from '../core/rev.js';
 import { PLATFORMS, PLATFORM_LABELS, PLATFORM_API_LIMITS, platformCap } from './limits.js';
 import { effectiveCosts } from './costs.js';
 
@@ -443,4 +444,53 @@ export function transparency() {
     failed,
     media: { count: media.n, bytes: media.bytes || 0, avgRenderSec: media.n ? Math.round((media.ms || 0) / media.n / 100) / 10 : 0 },
   };
+}
+
+// ── Кеш денежных сводок ──────────────────────────────────────────────────────
+// moneySummary — самый тяжёлый читающий отчёт (пять запросов с EXISTS по
+// метрикам, кликам и конверсиям; ~45 мс на демо-базе и больше на реальной).
+// База здесь синхронная (better-sqlite3), поэтому двадцать параллельных
+// открытий экрана «Деньги» занимают цикл событий на секунду: health, опрос
+// /live и кнопки ждут в очереди. Отчёт читающий и меняется не чаще раза в
+// несколько секунд (метрики приходят сборщиком раз в 20 с), поэтому держим
+// его 5 секунд в памяти. Ключ включает номер ревизии данных: любая запись
+// через liveRevs сдвигает его, и кеш сам становится недействительным.
+const MONEY_TTL_MS = 5000;
+const moneyCache = new Map();
+// Эпоха денег: сумма всех событий, которые могут изменить отчёт. liveRevs()
+// для этого не годится — его денежный срез включает MAX(published_at) и
+// пересчитывает шесть подзапросов на каждый вызов, а нам нужно только «было ли
+// что-то новое». Один дешёвый COUNT/MAX по четырём таблицам — и всё.
+let epochAt = 0;
+let epochValue = '';
+export function moneyEpoch() {
+  if (Date.now() - epochAt < 1500) return epochValue;
+  const row = db.prepare(`SELECT
+      (SELECT COALESCE(MAX(published_at), '') || '|' || COUNT(*) FROM publications) pub,
+      (SELECT COALESCE(MAX(ts), '') || '|' || COUNT(*) FROM clicks) clk,
+      (SELECT COALESCE(MAX(ts), '') || '|' || COUNT(*) FROM conversions) cnv,
+      (SELECT COALESCE(MAX(updated_at), '') || '|' || COALESCE(SUM(paid_cents), 0) || '|' || COUNT(*) FROM campaigns) cmp`).get();
+  epochValue = `${row.pub}#${row.clk}#${row.cnv}#${row.cmp}`;
+  epochAt = Date.now();
+  return epochValue;
+}
+
+// Отчёт синхронный, поэтому «одновременных» расчётов не бывает: второй вызов
+// входит уже после того, как первый положил результат в кеш. Отдельный
+// in-flight-словарь тут был бы мёртвым кодом, и это стоит помнить, если отчёт
+// когда-нибудь станет асинхронным.
+
+export function moneySummaryCached(opts = {}) {
+  // ключ — отпечаток именно денежного среза: событий по деньгам происходят
+  // единицы, а общий rev сдвигается на каждом шаге прогресса ролика, и кеш
+  // был бы всегда пустым
+  const key = `${opts.days || 30}|${opts.projectId || ''}|${moneyEpoch()}`;
+  const now = Date.now();
+  const hit = moneyCache.get(key);
+  if (hit && now - hit.at < MONEY_TTL_MS) return hit.value;
+  // не растим словарь бесконечно: разные окна и проекты нужны по одному разу
+  if (moneyCache.size > 24) moneyCache.clear();
+  const value = moneySummary(opts);
+  moneyCache.set(key, { at: now, value });
+  return value;
 }

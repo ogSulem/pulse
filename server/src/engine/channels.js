@@ -512,23 +512,39 @@ const PREVIEW_TEXT = 'Этот голос будет читать ваши ро�
 const previewCache = new Map();
 const PREVIEW_CACHE_MAX = 64;
 
+// Пауза после сбоя: если Edge TTS недоступен (403 из закрытой сети, нет DNS,
+// провайдер лежит), каждый клик «послушать» — это пять секунд ожидания и
+// новая попытка. Запоминаем отказ на 60 секунд и отвечаем сразу с понятным
+// текстом «провайдер недоступен, повторим через минуту».
+const SYNTH_FAIL_PAUSE_MS = 60000;
+let synthDownUntil = 0;
+let synthDownMessage = '';
+
 export async function voicePreview({ voiceId, rate = 0, text = null } = {}) {
   const info = voiceInfo(voiceId) || voiceInfo('ru-narrator');
   const phrase = String(text || PREVIEW_TEXT).slice(0, 240);
   const key = crypto.createHash('sha1').update(`${info.id}|${Math.round(num(rate, 0))}|${phrase}`).digest('hex').slice(0, 16);
   if (previewCache.has(key)) return { ok: true, buffer: previewCache.get(key), cached: true, voice: info, mime: 'audio/mpeg' };
+  if (Date.now() < synthDownUntil) {
+    return { ok: false, reason: 'synth_unavailable', voice: info, retryInSec: Math.ceil((synthDownUntil - Date.now()) / 1000), message: synthDownMessage };
+  }
   try {
     const edge = await import('../providers/tts/edge.js');
     const out = await edge.synthesize({ text: phrase, voiceId: info.id, rate: num(rate, 0), pitch: 0 });
     const buffer = out?.audioBuffer || out?.buffer || null;
     if (!buffer || !buffer.length) {
-      return { ok: false, reason: 'synth_empty', voice: info, message: 'Сервис озвучки не вернул звук — попробуйте другой голос.' };
+      synthDownUntil = Date.now() + SYNTH_FAIL_PAUSE_MS;
+      synthDownMessage = 'Сервис озвучки не вернул звук — попробуйте другой голос или повторите через минуту.';
+      return { ok: false, reason: 'synth_empty', voice: info, message: synthDownMessage };
     }
+    synthDownUntil = 0;
     if (previewCache.size >= PREVIEW_CACHE_MAX) previewCache.delete(previewCache.keys().next().value);
     previewCache.set(key, buffer);
     return { ok: true, buffer, cached: false, bytes: buffer.length, voice: info, mime: 'audio/mpeg' };
   } catch (err) {
-    return { ok: false, reason: 'synth_failed', voice: info, message: `Озвучка недоступна: ${String(err.message || err).slice(0, 160)}` };
+    synthDownUntil = Date.now() + SYNTH_FAIL_PAUSE_MS;
+    synthDownMessage = `Озвучка сейчас недоступна (${String(err.message || err).slice(0, 120)}). Пробуем ещё через минуту — можно выбрать голос без прослушивания, он сохранится.`;
+    return { ok: false, reason: 'synth_failed', voice: info, message: synthDownMessage };
   }
 }
 

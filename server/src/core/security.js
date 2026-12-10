@@ -139,3 +139,17 @@ export function assertPublicUrl(raw, { allowLoopback = false } = {}) {
   }
   return { ok: true, url: url.toString() };
 }
+
+// ── Что стоит сжимать ───────────────────────────────────────────────────────
+// Уже сжатые форматы (mp4, jpg, woff2) от gzip только теряют время процессора
+// и байты: заголовок gzip больше, чем экономия. Определяем по типу и расширению.
+const ALREADY_PACKED = /^image\/(jpeg|png|webp|avif|gif|svg\+xml)|^video\/|^audio\/|^font\/|woff2?$|^application\/zip$|^application\/gzip$/i;
+
+export function shouldCompress(contentType) {
+  const type = String(contentType || '').split(';')[0].trim().toLowerCase();
+  if (!type) return false;
+  if (/^text\//.test(type)) return true;
+  if (/^application\/(json|javascript|xml|x-www-form-urlencoded|manifest\+json|ld\+json)$/.test(type)) return true;
+  if (type === 'image/svg+xml') return true;
+  return !ALREADY_PACKED.test(type);
+}

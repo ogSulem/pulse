@@ -141,8 +141,10 @@ export default function Queue({ onLaunch }) {
                     {e.viral > 0 && <Badge tone={e.viral >= 65 ? 'success' : e.viral >= 45 ? 'warn' : 'danger'}>скор {e.viral}</Badge>}
                     {/* автор текста: видно, писал модель или шаблон — без открытия карточки */}
                     {e.author && (
-                      <span className="ep-author" title={`Сценарий: ${e.author.model || e.author.label}`}>
-                        <Icon name="sparkles" size={9} />{e.author.short || e.author.label}
+                      // сервер отдал короткую строку («шаблон», «GPT-4o»): полный
+                      // паспорт модели нужен только в дровере ролика
+                      <span className="ep-author" title={`Сценарий: ${e.author}`}>
+                        <Icon name="sparkles" size={9} />{e.author}
                       </span>
                     )}
                     {e.gate && (

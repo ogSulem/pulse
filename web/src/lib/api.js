@@ -42,13 +42,59 @@ class HttpError extends Error {
   }
 }
 
+// fetch не умеет объяснять причину: «Failed to fetch» одинаково у обрыва
+// интернета, у выключенного сервера и у блокировки запроса. Человеку нужна
+// причина и что делать, поэтому сетевые сбои переводим в свои слова.
+const networkError = (err) => {
+  const offline = typeof navigator !== 'undefined' && navigator.onLine === false;
+  return new HttpError(
+    offline
+      ? 'Нет интернета — проверьте соединение и повторите'
+      : 'Сервер не отвечает — проверьте, что панель запущена, и повторите',
+    0,
+    { error: 'network', offline, cause: String(err?.message || err) },
+  );
+};
+
+// «Озвучка недоступна» на минуту: ключ → когда пробовать снова и что сказать.
+const voiceDown = new Map();
+
+// Повтор на «сеть пропала». Мобильный интернет рвётся на секунду — и раньше
+// это выглядело как ошибка: тост «Нет связи», пустой экран, человек жмёт
+// «Обновить». Один быстрый повтор с паузой 350 мс лечит почти все такие
+// обрывы, а настоящую недоступность сервера не маскирует (второй запрос
+// тоже упадёт и вернёт ту же ошибку).
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function fetchWithRetry(url, init, { retries = 1 } = {}) {
+  let lastErr;
+  for (let attempt = 0; attempt <= retries; attempt += 1) {
+    try {
+      return await fetch(url, init);
+    } catch (err) {
+      lastErr = err;
+      // обрыв на первом круге — ждём и пробуем ещё раз; отмену не повторяем
+      if (attempt < retries && err?.name !== 'AbortError') { await sleep(350); continue; }
+      throw err;
+    }
+  }
+  throw lastErr;
+}
+
 async function request(path, { method = 'GET', body, raw = false } = {}) {
   const headers = {};
   const token = getToken();
   if (token) headers.Authorization = `Bearer ${token}`;
   if (body !== undefined) headers['Content-Type'] = 'application/json';
 
-  const res = await fetch(`/api${path}`, { method, headers, credentials: 'same-origin', body: body === undefined ? undefined : JSON.stringify(body) });
+  let res;
+  try {
+    res = await fetchWithRetry(`/api${path}`, {
+      method, headers, credentials: 'same-origin',
+      body: body === undefined ? undefined : JSON.stringify(body),
+    });
+  } catch (err) {
+    throw networkError(err);
+  }
   if (res.status === 401) {
     setToken(null);
     if (!path.startsWith('/auth/login')) {
@@ -65,6 +111,7 @@ async function request(path, { method = 'GET', body, raw = false } = {}) {
   if (!res.ok) throw new HttpError(data.message || `Ошибка ${res.status}`, res.status, data);
   return data;
 }
+
 
 /**
  * Скачивание файла через fetch: токен уходит заголовком, а не в адресе.
@@ -105,6 +152,8 @@ export const api = {
   logout: () => request('/auth/logout', { method: 'POST', body: {} }),
   me: () => request('/auth/me'),
   bootstrap: () => request('/bootstrap'),
+  // стартовый экран одним запросом: деньги, «ждут шага», сводка роста
+  today: () => request('/today'),
 
   projects: () => request('/projects'),
   createProject: (payload) => request('/projects', { method: 'POST', body: payload }),
@@ -299,13 +348,23 @@ export const api = {
   // поэтому тянем mp3 запросом и играем из blob-ссылки (с отзывом URL).
   voicePreview: async (voice, rate = 0) => {
     const token = getToken();
+    // Свой мини-кеш на минуту: если провайдер только что отказал, повторный
+    // клик не должен ждать сети и крутить спиннер — сервер уже сказал, когда
+    // пробовать снова (Retry-After). Ошибку отдаём сразу и ту же самую.
+    const key = `voice:${voice}:${rate}`;
+    const known = voiceDown.get(key);
+    if (known && known.until > Date.now()) throw new HttpError(known.message, 503);
+    if (known) voiceDown.delete(key);
     const res = await fetch(`/api/channels/voice-preview?voice=${encodeURIComponent(voice)}&rate=${encodeURIComponent(rate)}`, {
       headers: token ? { Authorization: `Bearer ${token}` } : {},
       credentials: 'same-origin',
     });
     if (!res.ok) {
       let message = `Озвучка недоступна (${res.status})`;
-      try { message = (await res.json()).message || message; } catch { /* не JSON */ }
+      let retryInSec = 0;
+      try { const body = await res.json(); message = body.message || message; retryInSec = Number(body.retryInSec) || 0; } catch { /* не JSON */ }
+      const wait = retryInSec || Number(res.headers.get('Retry-After')) || 60;
+      if (res.status === 503) voiceDown.set(key, { until: Date.now() + wait * 1000, message });
       throw new HttpError(message, res.status);
     }
     const url = URL.createObjectURL(await res.blob());

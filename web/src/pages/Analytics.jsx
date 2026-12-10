@@ -261,7 +261,7 @@ export default function Analytics() {
                 ].map((side) => (
                   <div key={side.v} style={{ flex: 1, minWidth: 0 }}>
                     <div className="cover" style={{ aspectRatio: '9/16' }}>
-                      <img src={api.coverUrl(side.cover || `${t.episode_id}-${side.v}`, t.title, `вариант ${side.v}`)} alt="" />
+                      <img loading="lazy" decoding="async" src={api.coverUrl(side.cover || `${t.episode_id}-${side.v}`, t.title, `вариант ${side.v}`)} alt="" />
                       {side.win && <span className="cover-badge" style={{ background: 'var(--violet)', color: '#fff' }}>лучший</span>}
                       <span className="cover-metric"><span>{side.v}</span><span><Icon name="eye" size={10} />{fmt(side.views)}</span></span>
                     </div>
@@ -299,7 +299,7 @@ export default function Analytics() {
                     <td style={{ maxWidth: 320 }}>
                       <div className="row" style={{ gap: 8 }}>
                         <span className="ep-cover" style={{ width: 26, aspectRatio: '9/16', borderRadius: 4, overflow: 'hidden', flex: 'none', border: '1px solid var(--line)' }}>
-                          <img src={api.coverUrl(p.cover_seed, p.title, p.format)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                          <img loading="lazy" decoding="async" src={api.coverUrl(p.cover_seed, p.title, p.format)} alt="" style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                         </span>
                         <span style={{ minWidth: 0 }}>
                           <span className="truncate strong" style={{ display: 'block', maxWidth: 300 }}>{p.title}</span>
@@ -337,7 +337,7 @@ export default function Analytics() {
               ].map((side) => (
                 <div key={side.v} className="card flat" style={{ flex: 1, padding: 12 }}>
                   <div className="cover" style={{ marginBottom: 10 }}>
-                    <img src={api.coverUrl(side.cover || `${abOpen.episode_id}-${side.v}`, abOpen.title, `вариант ${side.v}`)} alt="" />
+                    <img loading="lazy" decoding="async" src={api.coverUrl(side.cover || `${abOpen.episode_id}-${side.v}`, abOpen.title, `вариант ${side.v}`)} alt="" />
                   </div>
                   <div className="row-between">
                     <b style={{ fontSize: 13 }}>Вариант {side.v}</b>

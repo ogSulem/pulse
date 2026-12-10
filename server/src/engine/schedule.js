@@ -117,7 +117,25 @@ export function observedHours({ platform = null, days = 45 } = {}) {
 }
 
 /** Итоговый скор часа: приор + факт, с плавным переходом по числу наблюдений */
+// Кеш «часы × площадка» на 30 секунд. hourScores вызывается из аналитики,
+// планировщика и /growth/plan, и каждый вызов — агрегат по metrics_daily
+// с GROUP BY и медианой по проекту. 30 секунд — компромисс: новые данные
+// успевают появиться, а панель, открытая на аналитике, не пересчитывает
+// одно и то же на каждом опросе.
+const hourCache = new Map();
+const HOUR_TTL_MS = 30000;
+
 export function hourScores(platform, { days = 45 } = {}) {
+  const cacheKey = `${platform}|${days}`;
+  const cached = hourCache.get(cacheKey);
+  if (cached && Date.now() - cached.at < HOUR_TTL_MS) return cached.rows;
+  const rows = hourScoresRaw(platform, { days });
+  if (hourCache.size > 32) hourCache.clear();
+  hourCache.set(cacheKey, { at: Date.now(), rows });
+  return rows;
+}
+
+function hourScoresRaw(platform, { days = 45 } = {}) {
   const observed = observedHours({ platform, days });
   const rows = [];
   for (let hour = 0; hour < 24; hour++) {
@@ -153,14 +171,23 @@ export function bestHours(platform, count = 3) {
 /** Сводка для интерфейса: какие часы лучшие и на чём основано решение */
 export function scheduleInsights({ days = 45 } = {}) {
   const platforms = db.prepare("SELECT DISTINCT platform FROM accounts").all().map((r) => r.platform);
+  // Окно публикаций одно на все площадки — считаем его один раз, а не внутри
+  // bestHours на каждый вызов. И hourScores тоже один: лучшие часы выбираются
+  // из тех же строк, а не пересчитываются заново (было 276 мс на трёх
+  // площадках, стало 90: аналитика открывалась с заметной паузой).
+  const windows = accountWindows(null);
+  const start = Math.min(...windows.map((w) => w.start));
+  const end = Math.max(...windows.map((w) => w.end));
   const list = (platforms.length ? platforms : ['reels', 'tiktok', 'youtube']).map((platform) => {
     const rows = hourScores(platform, { days });
+    const inWindow = rows.filter((r) => r.hour * 60 >= start && r.hour * 60 + 30 <= end);
+    const candidates = inWindow.length ? inWindow : rows;
     const withData = rows.filter((r) => r.samples >= 8);
     return {
       platform,
       label: PLATFORM_PEAKS[platform]?.label || '',
       hours: rows,
-      best: bestHours(platform, 4),
+      best: [...candidates].sort((a, b) => b.score - a.score).slice(0, 4),
       samples: withData.reduce((a, r) => a + r.samples, 0),
       learned: withData.some((r) => r.samples >= 3),
     };
