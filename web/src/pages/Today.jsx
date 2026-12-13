@@ -25,6 +25,8 @@ export default function Today({ onLaunch }) {
   const { data, refreshLight } = useApp();
   const toast = useToast();
   const [waiting, setWaiting] = useState([]);
+  // ролики, собранные для VK/RUTUBE, но ещё не выгруженные руками
+  const [uploads, setUploads] = useState([]);
   const [bulkBusy, setBulkBusy] = useState(false);
   const [moneyData, setMoneyData] = useState(null);
   const [audit, setAudit] = useState(null);
@@ -46,6 +48,7 @@ export default function Today({ onLaunch }) {
         if (!alive || !res) return;
         setMoneyData(res.money || null);
         setWaiting(res.waiting || []);
+        setUploads(res.uploads || []);
         setAudit(res.audit || null);
         setChain((prev) => prev || null);
       })
@@ -230,6 +233,34 @@ export default function Today({ onLaunch }) {
           ))}
         </div>
       </div>
+
+      {/* ── Ручные площадки: надо выложить самому ────────────────────────── */}
+      {uploads.length > 0 && (
+        <div className="card pad-lg" style={{ marginBottom: 16 }}>
+          <div className="card-head">
+            <div>
+              <h2>Готово к выгрузке</h2>
+              <p>VK и RUTUBE не принимают публикацию по API — файл и описание собраны, остался один шаг в студии площадки</p>
+            </div>
+            <Badge tone="accent" dot>{uploads.length}</Badge>
+          </div>
+          <div className="col" style={{ gap: 6 }}>
+            {uploads.slice(0, 5).map((u) => (
+              <div key={u.id} className="row-between" style={{ gap: 10, padding: '8px 10px', border: '1px solid var(--line)', borderRadius: 10 }}>
+                <div style={{ minWidth: 0 }}>
+                  <div className="truncate" style={{ fontSize: 12, fontWeight: 600 }}>{u.title}</div>
+                  <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 2 }}>
+                    {u.label}{u.handle ? ` · @${u.handle}` : ''} · файл и описание готовы
+                  </div>
+                </div>
+                <a className="btn btn-soft btn-sm" href={routeHash('create', 'queue')} style={{ flex: 'none' }}>
+                  <Icon name="upload" size={12} /> Открыть
+                </a>
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {/* ── Что мешает + что происходит ─────────────────────────────────── */}
       {waiting.length > 0 && (

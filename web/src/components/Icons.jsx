@@ -59,6 +59,7 @@ const PATHS = {
   scissors: 'M6 8a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM6 22a3 3 0 1 0 0-6 3 3 0 0 0 0 6zM20 4 8.5 15.5M20 20 8.5 8.5',
   mic: 'M12 15a3 3 0 0 0 3-3V6a3 3 0 0 0-6 0v6a3 3 0 0 0 3 3zM19 11a7 7 0 0 1-14 0M12 18v3',
   wand: 'M15 4V2M15 10V8M12.5 6.5H10.5M19.5 6.5h-2M5 20l9-9M13 6l1 1',
+  flag: 'M5 21V4M5 4h9l-1.6 3.2L14 10.5H5M5 10.5h9',
 };
 
 export default function Icon({ name, size = 18, stroke = 1.7, className = '', filled = false, style }) {
@@ -105,6 +106,40 @@ export function PlatformIcon({ platform, size = 16 }) {
         <rect x="2" y="5" width="20" height="14" rx="4.5" fill="currentColor" opacity="0.16" />
         <rect x="2" y="5" width="20" height="14" rx="4.5" stroke="currentColor" strokeWidth="1.6" />
         <path d="M10 9.2v5.6l5-2.8z" fill="currentColor" />
+      </svg>
+    );
+  }
+  // VK: узнаваемая «В» в скруглённом квадрате — по ней площадку видно без подписи
+  if (platform === 'vk_clips' || platform === 'vk_video' || platform === 'vk') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="2" y="2" width="20" height="20" rx="6" opacity="0.16" />
+        <path d="M5.2 8.4h2.1c.2 2 1 3.5 2.1 4.2V8.4h2v3.1c.9-.2 1.8-1.2 2.2-3.1h2c-.3 1.9-1.2 3.3-2.2 4 .9.7 1.9 2.1 2.4 3.6h-2.2c-.4-1-1.1-1.9-2.2-2.2v2.2h-.6c-3.1 0-5.4-2.1-5.6-7.6z" />
+      </svg>
+    );
+  }
+  if (platform === 'rutube') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <rect x="2" y="4" width="20" height="16" rx="5" opacity="0.16" />
+        <path d="M8 7.6h5.1c2.1 0 3.5 1.1 3.5 2.9 0 1.3-.7 2.3-1.8 2.7l2 3.2h-2.6l-1.7-2.9h-2.1v2.9H8V7.6zm2.4 1.9v2.3h2.4c.8 0 1.3-.4 1.3-1.2 0-.7-.5-1.1-1.3-1.1h-2.4z" />
+      </svg>
+    );
+  }
+  // Дзен: «Д» в круге — площадка нужна на экране «Россия» в сравнении
+  if (platform === 'dzen') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" opacity="0.16" />
+        <path d="M7 7h3.4c3.9 0 6.6 2.4 6.6 6.1V17h-3.4C9.7 17 7 14.6 7 10.9V7zm2.4 2v1.9c0 2.3 1.5 3.8 3.9 3.8h1.3v-1.5c0-2.4-1.6-4.2-4.2-4.2H9.4z" />
+      </svg>
+    );
+  }
+  if (platform === 'telegram') {
+    return (
+      <svg width={size} height={size} viewBox="0 0 24 24" fill="currentColor" aria-hidden="true">
+        <circle cx="12" cy="12" r="10" opacity="0.16" />
+        <path d="M6.2 11.7l10.6-4.1c.5-.2.9.1.8.7l-1.8 8.4c-.1.6-.5.7-1 .5l-2.7-2-1.3 1.2c-.1.2-.3.3-.6.3l.2-2.8 5.1-4.6c.2-.2 0-.3-.3-.2l-6.3 4-2.7-.8c-.6-.2-.6-.4 0-.6z" />
       </svg>
     );
   }

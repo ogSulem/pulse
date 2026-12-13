@@ -30,7 +30,7 @@ import fs from 'node:fs';
 import path from 'node:path';
 
 const STAGE_PROGRESS = { idea: 6, script: 26, voice: 46, footage: 66, edit: 84, ready: 100, published: 100 };
-import { PLATFORMS, PLATFORM_LABELS, platformCap, PLATFORM_API_LIMITS } from './limits.js';
+import { PLATFORMS, PLATFORM_LABELS, platformCap, PLATFORM_API_LIMITS, MANUAL_PLATFORMS } from './limits.js';
 
 const getProject = (id) => db.prepare('SELECT * FROM projects WHERE id = ?').get(id);
 const getEpisode = (id) => db.prepare('SELECT * FROM episodes WHERE id = ?').get(id);
@@ -945,23 +945,42 @@ registerHandler('episode.publish', async ({ episodeId }) => {
       // а не случайное число: потом эту же цифру видно в прогнозе ролика
       const forecast = forecastEpisode({ episode, project, account, platform, scheduledAt: nowIso() });
 
-      db.prepare(`INSERT INTO publications (id, episode_id, project_id, account_id, platform, variant, title, description, hashtags, cover_seed, cover_path, click_token, url, external_id, status, scheduled_at, published_at, target_views, privacy, cost_cents, created_at)
-        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, 'published', ?, ?, ?, ?, ?, ?)`)
+      // Ручная площадка: ролик ещё не вышел, пока автор не загрузил его сам.
+      // Статус 'scheduled' — честный: файл и описание готовы, охвата ещё нет.
+      const manualPkg = result.manual ? result.package : null;
+      const pubStatus = manualPkg ? 'scheduled' : 'published';
+      db.prepare(`INSERT INTO publications (id, episode_id, project_id, account_id, platform, variant, title, description, hashtags, cover_seed, cover_path, click_token, url, external_id, status, scheduled_at, published_at, target_views, privacy, cost_cents, created_at, upload_package, manual_status)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`)
         .run(pid, episode.id, episode.project_id, account.id, platform, variant, episode.title, caption,
           JSON.stringify(hashtags), `${episode.cover_seed}-${variant}`, coverPath, clickToken, result.url,
-          result.externalId ? String(result.externalId) : null, ts, ts, forecast.expectedViews, result.privacy || privacy,
-          Math.round(num(episode.cost_cents, 0) / Math.max(1, variants.length * targets.length)), ts);
+          result.externalId ? String(result.externalId) : null, pubStatus,
+          manualPkg ? ts : ts, manualPkg ? null : ts, forecast.expectedViews, result.privacy || privacy,
+          Math.round(num(episode.cost_cents, 0) / Math.max(1, variants.length * targets.length)), ts,
+          manualPkg ? JSON.stringify({ ...manualPkg, scheduledAt: ts }) : null,
+          manualPkg ? 'awaiting_upload' : '');
       created.push(pid);
       consumeQuota(account.id);
       // паспорт: какая площадка, через какой API и на какой аккаунт ушло
       const fired = parseJson(db.prepare('SELECT ai_meta FROM episodes WHERE id = ?').get(episodeId)?.ai_meta, {});
+      const manualInfo = result.manual ? result.package : null;
       markAi(episodeId, 'publish', {
-        provider: result.provider || `${platform}-api`,
+        provider: result.provider || (result.manual ? `${platform}-manual` : `${platform}-api`),
         model: `@${account.handle}`,
-        note: `${PLATFORM_LABELS[platform] || platform}${privacy !== 'public' ? ' · приватно' : ''}`,
+        note: result.manual
+          ? `${PLATFORM_LABELS[platform] || platform} · пакет для выгрузки`
+          : `${PLATFORM_LABELS[platform] || platform}${privacy !== 'public' ? ' · приватно' : ''}`,
         demo: Boolean(result.demo),
         platforms: [...new Set([...(fired.publish?.platforms || []), platform])],
       });
+      if (manualInfo) {
+        // Ссылка на студию площадки — единственный способ «дожать» публикацию:
+        // у VK и RUTUBE нет API, который сделает это за автора.
+        log({
+          level: 'info', actor: 'publisher', action: 'publication.package', entityType: 'publication', entityId: pid,
+          message: `${manualInfo.label}: ролик готов к выгрузке (${manualInfo.formatNote})`,
+          meta: { studio: manualInfo.studio, file: manualInfo.fileName, check: manualInfo.check },
+        });
+      }
       // TikTok: внешняя ссылка в описании не кликабельна — ведём через
       // закреплённый комментарий, это единственный рабочий путь к продукту.
       const pinned = parseJson(episode.creative, null)?.pinnedComment;
@@ -979,7 +998,9 @@ registerHandler('episode.publish', async ({ episodeId }) => {
       }
       log({
         level: 'info', actor: 'publisher', action: 'publication.created', entityType: 'publication', entityId: pid,
-        message: `Публикация ${PLATFORM_LABELS[platform] || platform}${privacy !== 'public' ? ' (приватно — клиент не аудирован)' : ''}: ${episode.title}`,
+        message: manualPkg
+          ? `${manualPkg.label}: ролик готов к выгрузке — ${episode.title}`
+          : `Публикация ${PLATFORM_LABELS[platform] || platform}${privacy !== 'public' ? ' (приватно — клиент не аудирован)' : ''}: ${episode.title}`,
         meta: { privacy, click: `/t/${clickToken}`, cover: coverPath, video: episode.video_path, forecast: forecast.expectedViews },
       });
     }
@@ -995,12 +1016,26 @@ registerHandler('episode.publish', async ({ episodeId }) => {
     });
   }
 
-  if (created.length && !remaining.length) {
+  // Пакет на выгрузку — это ещё не выход. Если все площадки ручные, эпизод
+  // ждёт подтверждения автора, а не получает статус «опубликован».
+  const manualOnly = created.length > 0 && created.every((id) => db.prepare('SELECT manual_status FROM publications WHERE id = ?').get(id)?.manual_status === 'awaiting_upload');
+
+  if (created.length && !remaining.length && !manualOnly) {
     episode = touchEpisode(episodeId, { status: 'published', stage: 'published', published_at: nowIso(), progress: 100, error: null, gate: null });
     log({
       level: 'success', actor: 'publisher', action: 'episode.published', entityType: 'episode', entityId: episodeId,
       message: `Опубликовано: «${episode.title}» — ${new Set(targets.map((t) => t.platform)).size} площадк${targets.length > 1 ? 'и' : 'а'}, ${created.length} публикаци${created.length > 1 ? 'и' : 'я'}`,
       meta: { publications: created, platforms: targets.map((t) => `${t.platform}@${t.account.handle}`) },
+    });
+    return;
+  }
+
+  if (manualOnly) {
+    touchEpisode(episodeId, { status: 'review', stage: 'review', progress: 100, error: null, gate: null, scheduled_at: null });
+    log({
+      level: 'info', actor: 'publisher', action: 'episode.awaiting_upload', entityType: 'episode', entityId: episodeId,
+      message: `Готово к выгрузке: «${episode.title}» — загрузите файл в студии площадки и отметьте выход`,
+      meta: { publications: created, platforms: targets.map((t) => t.platform) },
     });
     return;
   }
@@ -1337,6 +1372,13 @@ export async function collectAnalytics() {
         updated++;
         continue;
       }
+
+      // Ручные площадки (VK, RUTUBE, Telegram) в live-режиме не отдают метрики
+      // через API. Рисовать им «модель роста» — значит показывать владельцу
+      // выдуманные просмотры, по которым он планирует доход. Цифры вводит
+      // автор вручную (или не вводит вовсе) — так честнее. В demo модель
+      // остаётся: там и остальные площадки — синтетика для демонстрации.
+      if (isLive && MANUAL_PLATFORMS.includes(p.platform)) continue;
 
       const ageHours = (Date.now() - new Date(p.published_at).getTime()) / 3600000;
       const curve = growthCurve(ageHours);

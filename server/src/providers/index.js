@@ -18,6 +18,42 @@ const { status: llmStatus } = llmRouter;
 const env = process.env;
 const MODE = () => process.env.PULSE_MODE || 'demo';
 
+/**
+ * Ручные площадки: у VK и RUTUBE нет открытого API публикации для авторов.
+ * Пакет на выгрузку — не заглушка, а рабочий сценарий: Pulse собирает файл,
+ * описание и чек-лист, автор загружает в студии за минуту.
+ */
+const MANUAL_UPLOAD = {
+  vk_clips: {
+    key: 'vk_clips', label: 'VK Клипы',
+    studio: 'https://vk.com/clips',
+    formatNote: 'вертикаль 9:16 до 3 минут',
+    check: 'Клипы не монетизируются: это воронка на VK Видео и продукт.',
+    hashtags: 10,
+  },
+  vk_video: {
+    key: 'vk_video', label: 'VK Видео',
+    studio: 'https://vk.com/video',
+    formatNote: 'горизонталь 16:9 от 3 минут для монетизации',
+    check: 'В партнёрскую программу входят только горизонтальные ролики от 3 минут; ИИ-видео VK вправе не засчитать.',
+    hashtags: 10,
+  },
+  rutube: {
+    key: 'rutube', label: 'RUTUBE',
+    studio: 'https://studio.rutube.ru/upload',
+    formatNote: 'горизонталь или Shorts 2 с – 3 мин',
+    check: 'Для выплат нужен статус самозанятого и уникальный видеоряд.',
+    hashtags: 10,
+  },
+  telegram: {
+    key: 'telegram', label: 'Telegram',
+    studio: 'https://web.telegram.org/',
+    formatNote: 'короткое видео до 3 минут',
+    check: 'Просмотры не оплачиваются: ведите зрителя на продукт.',
+    hashtags: 5,
+  },
+};
+
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 
 // ── LLM (идеи/сценарии/описания) ────────────────────────────────────────────
@@ -238,11 +274,41 @@ const publicUrl = () => publicBaseOf(env);
  * Реальная публикация через официальные API площадок.
  * В demo-режиме возвращает предсказуемую заглушку, но контракт тот же:
  * { externalId, url, publishedAt, privacy }.
+ *
+ * У VK и RUTUBE нет открытого API публикации для авторов. Для них возвращаем
+ * «пакет на выгрузку»: файл, готовое описание и ссылку на студию площадки.
+ * Врать про успешную загрузку нельзя — иначе аналитика и монетизация будут
+ * считать деньги по роликам, которых никто не выложил.
  */
 const publish = {
-  async send({ platform, account, description, title, hashtags = [], videoPath, coverPath, privacy, scheduledAt }) {
+  async send({ platform, account, description, title, hashtags = [], videoPath, videoRef = '', coverPath, privacy, scheduledAt }) {
     const demo = MODE() !== 'live';
     const token = tokenOf(account);
+
+    if (platform === 'vk_clips' || platform === 'vk_video' || platform === 'rutube' || platform === 'telegram') {
+      const meta = MANUAL_UPLOAD[platform];
+      const fileName = videoPath && fs.existsSync(videoPath) ? String(videoPath).split('/').pop() : videoRef;
+      // файл всё равно проверяем: пустой пакет «выгрузите сами» бесполезен
+      if (!fileName) throw new Error(`${meta.label}: нет файла ролика для выгрузки`);
+      await sleep(60);
+      return {
+        externalId: `${meta.key}_manual_${Math.random().toString(36).slice(2, 10)}`,
+        url: meta.studio,
+        privacy: privacy || 'public',
+        manual: true,
+        package: {
+          label: meta.label,
+          studio: meta.studio,
+          formatNote: meta.formatNote,
+          fileName,
+          title: String(title || '').slice(0, 100),
+          description: String(description || ''),
+          hashtags: hashtags.slice(0, meta.hashtags || 10),
+          check: meta.check,
+        },
+        demo,
+      };
+    }
 
     if (platform === 'tiktok') {
       if (demo || !token) {

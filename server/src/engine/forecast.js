@@ -37,7 +37,11 @@ export function baselineViews(projectId, platform) {
       WHERE platform = ? AND status = 'published' AND views > 0 AND published_at > ?`)
     .all(platform, since).map((r) => r.views);
   if (global.length >= 3) return { views: median(global), source: 'platform', samples: global.length };
-  return { views: 1200, source: 'fallback', samples: 0 };
+  // Приор площадки: у нового канала нет своей истории, но «1200 для всех»
+  // врёт — вертикаль и горизонталь собирают разный охват. Числа осторожные
+  // (не «средние по рынку»), порядок важен больше точности.
+  const prior = { vk_clips: 900, vk_video: 300, rutube: 500, telegram: 400, youtube: 800, tiktok: 1500, reels: 700 }[platform] || 1200;
+  return { views: prior, source: 'fallback', samples: 0 };
 }
 
 const accountFactor = (account) => {

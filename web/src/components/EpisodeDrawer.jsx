@@ -1,7 +1,7 @@
 import React, { useEffect, useMemo, useState } from 'react';
 import { api } from '../lib/api.js';
 import { useApp } from '../App.jsx';
-import { Drawer, Badge, Progress, Field, Confirm, Segmented, useToast } from './ui.jsx';
+import { Drawer, Badge, Progress, Field, Confirm, Modal, Segmented, useToast } from './ui.jsx';
 import Icon, { PlatformIcon } from './Icons.jsx';
 import {
   STATUS_META, fmt, dateTime, durationLabel, relative, fmtDateTimeLocal, bytes, money, pct, platformLabel, plural,
@@ -16,6 +16,8 @@ const RISK = (risk) => (risk >= 70 ? 'danger' : risk >= 55 ? 'warn' : 'success')
    собран файл, через какой API ушло в канал. Ниже — та же цепочка, но с
    текущими исполнителями: если модель не подключена, честно написано, кто
    вместо неё. ----------------------------------------------------------------- */
+const STATS_FIELDS = [['views', 'Просмотры'], ['likes', 'Лайки'], ['comments', 'Комментарии'], ['shares', 'Репосты']];
+
 const STEP_ICON = { idea: 'sparkles', script: 'edit', voice: 'mic', footage: 'image', render: 'scissors', publish: 'upload' };
 
 function PassportPanel({ episode }) {
@@ -289,6 +291,9 @@ export default function EpisodeDrawer({ episodeId, onClose, onChange }) {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [sponsor, setSponsor] = useState(null);
   const [campaigns, setCampaigns] = useState([]);
+  // публикация, для которой вводим просмотры, и сами значения
+  const [statsFor, setStatsFor] = useState(null);
+  const [statsDraft, setStatsDraft] = useState({});
 
   useEffect(() => {
     if (!episodeId) { setForecast(null); return; }
@@ -740,8 +745,57 @@ export default function EpisodeDrawer({ episodeId, onClose, onChange }) {
                       ))}
                     </div>
                     <div style={{ fontSize: 10.5, color: 'var(--muted)', marginTop: 10 }}>
-                      {dateTime(p.published_at)} · покрытие {Math.round((p.views / Math.max(1, p.target_views)) * 100)}% от прогноза
+                      {p.manual && p.upload?.status === 'awaiting_upload'
+                        ? 'ждёт выгрузки — файл и описание готовы'
+                        : `${dateTime(p.published_at)} · покрытие ${Math.round((p.views / Math.max(1, p.target_views)) * 100)}% от прогноза`}
                     </div>
+
+                    {/* Ручная площадка: VK и RUTUBE не имеют API публикации.
+                        Показываем ровно то, что нужно сделать руками и как
+                        подтвердить выход — иначе ролик навсегда «в очереди». */}
+                    {p.manual && p.upload && (
+                      <div className="notice accent" style={{ marginTop: 10, flexDirection: 'column', alignItems: 'stretch', gap: 8 }}>
+                        <div className="row-between" style={{ gap: 8 }}>
+                          <span><Icon name="upload" size={13} /> Пакет для выгрузки: <b>{p.upload.fileName}</b></span>
+                          <a className="link-btn" href={p.upload.studio} target="_blank" rel="noreferrer">
+                            Открыть студию <Icon name="arrowUpRight" size={12} />
+                          </a>
+                        </div>
+                        <div style={{ fontSize: 11, color: 'var(--muted)' }}>{p.upload.formatNote} · {p.upload.check}</div>
+                        <div style={{ fontSize: 11, color: 'var(--text-2)' }} className="clamp-2">{p.upload.description}</div>
+                        {p.upload.status === 'awaiting_upload' ? (
+                          <button
+                            className="btn btn-primary btn-sm"
+                            style={{ alignSelf: 'flex-start' }}
+                            onClick={async () => {
+                              try {
+                                await api.markUploaded(p.id);
+                                toast.push({ tone: 'success', title: 'Выгрузка подтверждена', text: 'Ролик считается вышедшим — метрики начнут подтягиваться' });
+                                await load();
+                                onChange?.();
+                              } catch (err) {
+                                toast.push({ tone: 'error', title: 'Не сохранилось', text: err.message });
+                              }
+                            }}>
+                            <Icon name="check" size={13} /> Я выложил ролик
+                          </button>
+                        ) : (
+                          <div className="row-between" style={{ gap: 8 }}>
+                            <Badge tone="success">выгружено</Badge>
+                            {/* у ручных площадок API метрик нет: без ввода
+                                просмотров доход и пороги монетизации не сдвинутся */}
+                            <button
+                              className="link-btn"
+                              onClick={() => {
+                                setStatsDraft({ views: p.views || 0, likes: p.likes || 0, comments: p.comments || 0, shares: p.shares || 0 });
+                                setStatsFor(p);
+                              }}>
+                              <Icon name="edit" size={12} /> Вписать просмотры
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    )}
                   </div>
                 ))}
 
@@ -785,6 +839,57 @@ export default function EpisodeDrawer({ episodeId, onClose, onChange }) {
           </>
         )}
       </Drawer>
+
+      {/* Ввод просмотров для ручных площадок: API у VK/RUTUBE/Telegram нет,
+          поэтому автор сам переносит цифры из студии. Счётчики только растут —
+          сервер отклонит значение меньше уже учтённого. */}
+      <Modal
+        open={Boolean(statsFor)}
+        onClose={() => setStatsFor(null)}
+        title="Просмотры с площадки"
+        subtitle={statsFor ? `${platformLabel(statsFor.platform)} · сейчас учтено ${fmt(statsFor.views || 0)}` : ''}
+        footer={<>
+          <button className="btn btn-ghost" onClick={() => setStatsFor(null)}>Отмена</button>
+          <button
+            className="btn btn-primary"
+            disabled={busy}
+            onClick={async () => {
+              if (!statsFor) return;
+              setBusy(true);
+              try {
+                const r = await api.setPublicationStats(statsFor.id, statsDraft);
+                toast.push({ tone: 'success', title: 'Просмотры сохранены', text: r.added ? `Учтено +${fmt(r.added)} за сегодня` : 'Без изменений' });
+                setStatsFor(null);
+                await load();
+                onChange?.();
+              } catch (err) {
+                toast.push({ tone: 'error', title: 'Не сохранилось', text: err.message });
+              } finally {
+                setBusy(false);
+              }
+            }}>
+            Сохранить
+          </button>
+        </>}>
+        <div className="col" style={{ gap: 10 }}>
+          {STATS_FIELDS.map(([key, label]) => (
+            <Field key={key} label={label}>
+              <input
+                className="input"
+                type="number"
+                min="0"
+                inputMode="numeric"
+                placeholder={key === 'views' ? 'например, 1250' : 'необязательно'}
+                value={statsDraft[key] ?? ''}
+                onChange={(e) => setStatsDraft((d) => ({ ...d, [key]: e.target.value === '' ? undefined : Number(e.target.value) }))}
+              />
+            </Field>
+          ))}
+          <div style={{ fontSize: 11, color: 'var(--muted)' }}>
+            Цифры со студии площадки. Просмотры не могут уменьшаться — если ошиблись, введите большее значение.
+          </div>
+        </div>
+      </Modal>
 
       <Confirm
         open={confirmDelete}

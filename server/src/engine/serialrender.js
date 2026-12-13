@@ -14,6 +14,7 @@
 // Тяжёлый рендер (15 минут 1080p) идёт минутами, поэтому длительность
 // ограничена настройкой series_max_sec и есть прогресс в лог.
 // ─────────────────────────────────────────────────────────────────────────────
+import { styleForGenre } from './imagestyle.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { spawn } from 'node:child_process';
@@ -255,6 +256,9 @@ export async function renderSeriesEpisode({
         scenes: kept,
         look: bible?.visual?.look || '',
         palette: bible?.visual?.palette || 'ash',
+        // стиль серии: мультик, аниме, пластилин или фото. Без него провайдер
+        // картинок всегда рисовал кинокадр — «нейромультик» был невозможен.
+        style: bible?.visual?.style || styleForGenre(series.genre),
         seed: `${series.id || ''}-${episode.episode_no || 1}`,
         maxFrames,
         width: SERIES_W,

@@ -17,6 +17,8 @@ import { addDays, clamp, num, parseJson } from '../core/utils.js';
 import { scoreViral } from './viral.js';
 import { forecastEpisode, baselineViews } from './forecast.js';
 import { checkCompliance, PLATFORM_RULES } from './compliance.js';
+import { RU_TRENDS, RU_VERTICAL, RU_HORIZONTAL } from './ru.js';
+import { MANUAL_PLATFORMS } from './limits.js';
 import { adsOverview } from './ads.js';
 import { moneySummary, rpmFor } from './money.js';
 import { platformQuota } from './pipeline.js';
@@ -74,6 +76,71 @@ export const PLATFORM_PLAYBOOK = {
       'Первые 2 часа — «окно скорости»: публикуем в пик аудитории, а не когда удобно автопилоту.',
       'Пересмотры (loop) сильно влияют на охват: последняя фраза должна возвращать к первой.',
       'Shorts-просмотры не идут в 4000 часов YPP — у Shorts свой порог 3 млн / 10 млн за 90 дней.',
+    ],
+  },
+  // ── РФ-площадки: другие правила и другие деньги. Копировать сюда логику
+  // TikTok нельзя — там платят за просмотры, здесь за время и охват.
+  vk_clips: {
+    label: 'VK Клипы',
+    hookWindowSec: 1.0,
+    idealSec: [15, 40],
+    monetizableSec: 0,
+    completionTarget: 0.5,
+    retentionBench: 'досмотр > 50%, пересмотры и шеры в личку',
+    postsPerWeek: [7, 21],
+    signals: ['досмотры', 'пересылки в сообщения', 'комментарии', 'переходы в сообщество'],
+    caption: 'Коротко, разговорно, 3–5 тегов; ссылка — в сообществе, не в описании',
+    notes: [
+      'За клипы не платят: это воронка. Задача клипа — привести зрителя в сообщество и на горизонтальный ролик.',
+      'VK любит узнаваемое «своё»: двор, кухня, маршрутка работают лучше «универсального» сеттинга.',
+      'VK вправе не засчитывать видео, созданное целиком с помощью ИИ — финальный монтаж должен быть авторским.',
+    ],
+  },
+  vk_video: {
+    label: 'VK Видео',
+    hookWindowSec: 3.0,
+    idealSec: [180, 720],
+    monetizableSec: 60,
+    completionTarget: 0.35,
+    retentionBench: '40%+ на 3-минутном ролике, досмотр до конца выше 25%',
+    postsPerWeek: [2, 5],
+    signals: ['время просмотра', 'подписки', 'досмотры', 'переходы по ссылкам'],
+    caption: 'Заголовок-обещание + описание с таймкодами; ссылка кликабельна',
+    notes: [
+      'Партнёрская программа: 1000 подписчиков, 30 000 минут за 90 дней, 3 ролика от 3 минут.',
+      'Клипы и вертикаль в программу не входят — доход приносит только горизонталь.',
+      'ИИ-видео VK вправе не засчитать: сценарий, озвучка и монтаж должны быть авторскими.',
+    ],
+  },
+  rutube: {
+    label: 'RUTUBE',
+    hookWindowSec: 2.0,
+    idealSec: [60, 600],
+    monetizableSec: 60,
+    completionTarget: 0.4,
+    retentionBench: 'непрерывный просмотр 60+ секунд — зачётный',
+    postsPerWeek: [3, 10],
+    signals: ['непрерывные просмотры 60+ с', 'подписки', 'досмотры', 'реакции'],
+    caption: 'Заголовок без кликбейта, 3–5 тегов, ссылка в описании',
+    notes: [
+      'Порог ниже, чем у VK: 2 видео «Для всех» и 20 000 просмотров с 2021 года.',
+      'Монетизация только для самозанятых, ИП и юрлиц; видеоряд должен быть уникальным.',
+      'Shorts пока не монетизируются — запуск анонсирован на H2 2026.',
+    ],
+  },
+  telegram: {
+    label: 'Telegram',
+    hookWindowSec: 1.5,
+    idealSec: [15, 60],
+    monetizableSec: 0,
+    completionTarget: 0.45,
+    retentionBench: 'открытия и переходы по ссылке',
+    postsPerWeek: [7, 28],
+    signals: ['просмотры поста', 'переходы по ссылке', 'реакции', 'ответы'],
+    caption: 'Одна мысль + ссылка; закреплённое сообщение с продуктом',
+    notes: [
+      'Просмотры не оплачиваются: канал — точка сбора аудитории и трафик на продукт.',
+      'Короткое видео живёт в связке с постом: ролик цепляет, текст продаёт.',
     ],
   },
 };
@@ -343,7 +410,11 @@ const MARKET_TRENDS = [
   },
 ];
 
-export function trendRadar({ days = 30 } = {}) {
+// РФ-тренды подмешиваются к универсальным: «loop» и «до/после» работают везде,
+// а «нейромультик сериями» и «славянская мистика» — это уже про российскую ленту.
+const ALL_TRENDS = [...MARKET_TRENDS, ...RU_TRENDS];
+
+export function trendRadar({ days = 30, market = 'all' } = {}) {
   const since = addDays(nowIso(), -days);
   const rows = db.prepare(`SELECT pb.views, pb.platform, e.format, e.topic, e.hashtags, e.title
     FROM publications pb JOIN episodes e ON e.id = pb.episode_id
@@ -379,7 +450,13 @@ export function trendRadar({ days = 30 } = {}) {
     return { n: matched.length, lift: round1(median(matched.map((m) => m.views)) / baseMedian) };
   };
 
-  const trends = MARKET_TRENDS.map((t) => {
+  // market=ru — только российские тренды и те универсальные, что работают на
+  // РФ-площадках. Иначе радар предлагал бы хуки под TikTok, которого в РФ нет.
+  const ruPlatformKeys = new Set([...RU_VERTICAL, ...RU_HORIZONTAL]);
+  const pool = market === 'ru'
+    ? ALL_TRENDS.filter((t) => t.market === 'ru' || (t.platforms || []).some((p) => ruPlatformKeys.has(p)))
+    : ALL_TRENDS;
+  const trends = pool.map((t) => {
     const ev = evidenceFor([t.id, t.id.replace(/-/g, '')]);
     // рыночный статус уточняется своими данными: если у нас формат выстрелил — поднимаем
     let status = t.status;
@@ -820,7 +897,14 @@ const PLATFORM_DAYS = {
   tiktok: [0, 1, 2, 3, 4, 5, 6],
   reels: [0, 1, 2, 3, 4, 5, 6],
   youtube: [1, 3, 5, 6],
+  // РФ: клипы не требуют «ровного» графика так строго, как горизонталь —
+  // длинные ролики выходят реже, иначе автор выгорает на монтаже
+  vk_clips: [0, 1, 2, 3, 4, 5, 6],
+  vk_video: [2, 4, 6],
+  rutube: [1, 3, 5, 6],
+  telegram: [0, 1, 2, 3, 4, 5, 6],
 };
+const PLAN_PLATFORMS = ['vk_clips', 'rutube', 'youtube', 'tiktok', 'reels', 'vk_video', 'telegram'];
 
 /**
  * Тема для хука: максимум 2 слова. Хук читается вслух за 1–1.6 с — это и есть
@@ -894,7 +978,7 @@ export function contentPlan({ days = 7, projectId = null } = {}) {
     if (!hoursCache.has(platform)) hoursCache.set(platform, bestHours(platform, 4));
     return hoursCache.get(platform);
   };
-  const perPlatform = { reels: 0, tiktok: 0, youtube: 0 };
+  const perPlatform = { reels: 0, tiktok: 0, youtube: 0, rutube: 0, vk_clips: 0, vk_video: 0, telegram: 0 };
   let expectedViews = 0;
   let expectedRevenue = 0;
   // аккаунт площадки ищем один раз на проект, а не на каждый день недели
@@ -921,13 +1005,15 @@ export function contentPlan({ days = 7, projectId = null } = {}) {
       const date = new Date(today.getTime() + d * DAY);
       const dow = date.getDay();
       const day = byDate.get(date.toISOString().slice(0, 10));
-      for (const platform of ['tiktok', 'reels', 'youtube']) {
+      for (const platform of PLAN_PLATFORMS) {
         if (!PLATFORM_DAYS[platform].includes(dow)) continue;
         // аккаунт площадки этого бренда должен существовать — иначе слот фантомный
         const acc = accountFor(platform, project.id);
         if (!acc) continue;
         // не больше постов в день, чем разрешает квота аккаунта
-        const perDay = platform === 'youtube' ? 1 : Math.min(2, num(acc.daily_limit, 2));
+        // горизонталь дорогая по времени: один ролик в день максимум
+        const longForm = platform === 'youtube' || platform === 'vk_video' || platform === 'rutube';
+        const perDay = longForm ? 1 : Math.min(2, num(acc.daily_limit, 2));
         for (let k = 0; k < perDay; k++) {
           const hours = hoursFor(platform);
           const hour = hours[(d + k + brandIndex) % Math.max(1, hours.length)]?.hour ?? 12;
@@ -1001,6 +1087,27 @@ export function contentPlan({ days = 7, projectId = null } = {}) {
 export function platformKnowledge() {
   const rules = PLATFORM_RULES;
   const demotions = {
+    // РФ-площадки демотивируют другое: не «водяной знак TikTok», а слайдшоу из
+    // генераций, репост одного файла и кликбейт без развязки.
+    vk_clips: [
+      'Слайдшоу из ИИ-картинок без движения: VK вправе не засчитать такое видео.',
+      'Один и тот же файл на всех площадках — снижение охвата и риск отказа в монетизации.',
+      'Кликбейт без развязки и «подпишись, чтобы узнать» — минус в рекомендациях.',
+    ],
+    vk_video: [
+      'Вертикальный кадр в горизонтальной ленте: письмо-рамка и падение досмотра.',
+      'Ролик короче 3 минут не идёт в зачёт партнёрской программы.',
+      'Полностью синтетический видеоряд VK вправе не засчитать — нужен авторский монтаж.',
+    ],
+    rutube: [
+      'Репост того же файла, что на другой площадке: для монетизации нужен уникальный видеоряд.',
+      'Приватные ролики и доступ «по ссылке» не считаются в порог «Для всех».',
+      'Кликбейт и чужие объекты интеллектуальной собственности без прав — отказ в программе.',
+    ],
+    telegram: [
+      'Длинные ролики без текста: в канале читают, а не смотрят.',
+      'Ссылки без закреплённого сообщения теряются в ленте.',
+    ],
     tiktok: [
       'Водяные знаки и логотипы других площадок — прямая демотивация.',
       'Репосты чужого контента без переработки: дубликаты алгоритм находит по хешу.',
@@ -1024,10 +1131,18 @@ export function platformKnowledge() {
     tiktok: 'https://developers.tiktok.com/doc/content-posting-api-get-started',
     reels: 'https://developers.facebook.com/docs/instagram-platform/content-publishing',
     youtube: 'https://developers.google.com/youtube/v3/docs/videos/insert',
+    // у VK и RUTUBE открытого API публикации нет — ссылаемся на справку о
+    // монетизации, а не на несуществующий эндпоинт
+    vk_clips: 'https://vk.com/clips',
+    vk_video: 'https://vk.com/@vkvideo-partners',
+    rutube: 'https://rutube.ru/info/monetization/',
+    telegram: 'https://core.telegram.org/bots/api',
   };
 
   const timezone = getSettings().timezone || 'UTC';
-  const platforms = ['tiktok', 'reels', 'youtube'].map((platform) => {
+  // РФ-площадки идут первыми: для российского автора это основной рынок, а не
+  // «дополнительные площадки» после TikTok.
+  const platforms = ['vk_clips', 'vk_video', 'rutube', 'telegram', 'youtube', 'tiktok', 'reels'].map((platform) => {
     const pb = PLATFORM_PLAYBOOK[platform];
     const api = PLATFORM_API_LIMITS[platform];
     const r = rules[platform];
@@ -1042,7 +1157,7 @@ export function platformKnowledge() {
         hashtagsRecommended: r.hashtagsRecommended,
         hashtagsMax: r.hashtagsMax,
         // рабочее окно тегов: у Shorts 3–5 (лишние режут ключевые слова), у Reels/TikTok 5–8
-        tagRange: platform === 'youtube' ? [3, 5] : [5, 8],
+        tagRange: platform === 'youtube' || platform === 'vk_clips' ? [3, 5] : [5, 8],
         videoMaxSec: r.videoMaxSec,
         videoMaxBytes: r.videoMaxBytes,
       },
@@ -1095,6 +1210,33 @@ export function platformKnowledge() {
       tiers: [], changes: 'Бонусы Reels — только по приглашению, зависят от страны аккаунта',
       region: 'по приглашению, РФ не входит',
     },
+    // ── РФ: то, что реально платит резиденту ────────────────────────────────
+    {
+      id: 'vk-video-partners', platform: 'vk_video', label: 'VK Видео — партнёрская программа',
+      tiers: [{
+        name: 'Порог', followers: 1000, watchMinutes90d: 30_000, longVideos: 3,
+        minVideoSec: 180, freshDays: 180, paysFromSec: 60,
+      }],
+      changes: 'Клипы, вертикаль и видео с личных страниц в программу не входят; ИИ-видео VK вправе не засчитать',
+      region: 'РФ; выплаты через cashout.vk.ru, с физлица НДФЛ удерживает площадка',
+    },
+    {
+      id: 'rutube-partners', platform: 'rutube', label: 'RUTUBE — партнёрская программа',
+      tiers: [{ name: 'Порог', videosForAll: 2, viewsTotal: 20_000, qualifiedWatchSec: 60, minPayoutRub: 3000 }],
+      changes: 'Только самозанятый, ИП или юрлицо; видеоряд должен быть уникальным; Shorts пока не монетизируются',
+      region: 'РФ; заявку рассматривают до 30 дней',
+    },
+    {
+      id: 'vk-clips-donations', platform: 'vk_clips', label: 'VK Клипы — донаты и охват',
+      tiers: [], changes: 'Прямых выплат за клипы нет: доход — донаты, продукт по ссылке и переход в VK Видео',
+      region: 'РФ и СНГ',
+    },
+    {
+      id: 'dzen-text', platform: 'dzen', label: 'Дзен — только текст',
+      tiers: [{ name: 'Порог', subscribersReadHours30d: 30 }],
+      changes: 'Видео в Дзене не монетизируется с 14.04.2025: платят за время чтения статей и постов',
+      region: 'РФ; также показывает статьи в ОК',
+    },
   ];
 
   return {
@@ -1127,6 +1269,10 @@ export function platformKnowledge() {
         { id: 'tiktok', label: 'TikTok Rewards (1000 зачётных просмотров)', range: '18–70 ₽', note: 'Платят за оригинальные видео > 1 минуты и только в восьми странах. В РФ — нет, поэтому TikTok у Pulse работает как воронка, а не доход.' },
         { id: 'reels', label: 'Reels (1000 просмотров)', range: '0 ₽ напрямую', note: 'Бонусы по приглашению, в РФ недоступны. Доход — через продукт по UTM, CPA и бренд-интеграции.' },
         { id: 'product', label: 'Свой продукт (одна продажа)', range: 'маржа 55 % от цены', note: 'CTR 1,2 % и CR 1,6 % дают ~0,19 продажи на 1000 переходов. Это и есть основной заработок на старте: реклама площадок — бонус.' },
+        { id: 'vk_video', label: 'VK Видео (1000 просмотров)', range: 'ориентир 60–120 ₽', note: 'Площадка не публикует ставку: считаем по рекламным вставкам в горизонтали от минуты. Клипы не платят вовсе.' },
+        { id: 'rutube', label: 'RUTUBE (1000 просмотров)', range: 'ориентир 40–100 ₽', note: 'Выплаты по охватам, зачётный просмотр — непрерывные 60+ секунд. Нужен статус самозанятого и уникальный видеоряд.' },
+        { id: 'vk_clips', label: 'VK Клипы (1000 просмотров)', range: '0 ₽ напрямую', note: 'Клипы — воронка: доход приносят донаты, продукт и переход на VK Видео. Считать их источником выплат — ошибка.' },
+        { id: 'dzen', label: 'Дзен — видео', range: '0 ₽', note: 'Видео не монетизируется с 14.04.2025. Деньги только за время чтения текстов — сюда переносим сценарий мультика статьёй.' },
       ],
       firstWeek: [
         'День 1: задать пароль, публичный адрес и один бесплатный ключ ИИ — дальше всё делает автопилот.',
@@ -1177,7 +1323,10 @@ export function platformAudit() {
   }
 
   // 2. Аккаунты без токена: конвейер работает, но публикует в демо-режиме.
-  const noToken = active.filter((a) => !a.access_token);
+  // Ручные площадки (VK, RUTUBE, Telegram) в этот список не входят: у них нет
+  // API публикации, токен там не нужен — иначе аудит вечно требовал бы
+  // невозможного и обесценивал остальные предупреждения.
+  const noToken = active.filter((a) => !a.access_token && !MANUAL_PLATFORMS.includes(a.platform));
   if (noToken.length) {
     issues.push({
       id: 'no-token', severity: 'warn', title: `Аккаунты без API: ${noToken.length}`,
@@ -1192,7 +1341,11 @@ export function platformAudit() {
   for (const project of projects) {
     const own = accounts.filter((a) => a.project_id === project.id);
     const usable = own.filter((a) => a.status === 'healthy' || a.status === 'warmup');
-    const missing = PLATFORMS.filter((p) => !own.some((a) => a.platform === p));
+    // «нет аккаунта» — совет, а не ошибка: перечислять все семь площадок
+    // бессмысленно, человек всё равно не ведёт канал везде. Смотрим на те
+    // площадки, которые реально дают охват и деньги.
+    const keyPlatforms = ['rutube', 'vk_clips', 'youtube'];
+    const missing = keyPlatforms.filter((p) => !own.some((a) => a.platform === p));
     const resting = PLATFORMS.filter((p) => !usable.some((a) => a.platform === p) && !missing.includes(p));
     if (missing.length) {
       issues.push({

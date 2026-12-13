@@ -13,6 +13,7 @@
 //   • openai       — gpt-image-1 / dall-e-3.
 //   • stability    — SD 3.5 core.
 // ─────────────────────────────────────────────────────────────────────────────
+import { stylizePrompt as stylePrompt, styleOf } from '../engine/imagestyle.js';
 import '../core/net.js';
 import { log } from '../core/logger.js';
 
@@ -137,14 +138,17 @@ async function stability({ prompt, width, height }) {
 
 const ADAPTERS = { pollinations, cloudflare, replicate, openai, stability };
 
-/** Полный стиль кадра: модель не должна дорисовывать текст — его ставит рендер. */
-export function stylizePrompt(prompt) {
-  return [
-    String(prompt || '').trim(),
-    'cinematic film still, photorealistic, dramatic lighting, shallow depth of field, 35mm, grain',
-    'no text, no watermark, no caption, no logo',
-  ].filter(Boolean).join(', ');
+/**
+ * Полный стиль кадра: модель не должна дорисовывать текст — его ставит рендер.
+ * Стиль — часть запроса, а не константа: мультик, аниме и пластилин живут в
+ * engine/imagestyle.js. Без аргумента поведение прежнее (фотореализм), поэтому
+ * короткие ролики и обложки не изменились.
+ */
+export function stylizePrompt(prompt, { style = 'photo', extra = '' } = {}) {
+  return stylePrompt(prompt, { style, extra });
 }
+
+export { styleOf };
 
 export const image = {
   providers: () => PROVIDERS.map((p) => ({ ...p, configured: configured(p), active: p.id === current() })),
@@ -164,13 +168,13 @@ export const image = {
   minGapSec() {
     return Number(env.PULSE_IMAGE_MIN_GAP_SEC || this.provider().minGapSec || 1);
   },
-  async generate({ prompt, width = 1280, height = 720, seed = 1, provider = null }) {
+  async generate({ prompt, width = 1280, height = 720, seed = 1, provider = null, style = 'photo', extra = '' }) {
     const p = this.provider(provider);
     if (!configured(p)) throw new Error(`${p.label}: нет ключа (${p.keyEnv})`);
     const fn = ADAPTERS[p.id];
     if (!fn) throw new Error(`Провайдер изображений ${p.id} не реализован`);
     const started = Date.now();
-    const out = await fn({ prompt: stylizePrompt(prompt), width, height, seed });
+    const out = await fn({ prompt: stylizePrompt(prompt, { style, extra }), width, height, seed });
     if (!out.buffer?.length) throw new Error(`${p.label}: пустой ответ`);
     log({
       level: 'info', actor: `provider.image.${p.id}`, action: 'image.generated',

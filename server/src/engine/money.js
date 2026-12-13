@@ -34,6 +34,11 @@ export { PLATFORM_LABELS };
 export const rpmFor = (platform, settings = getSettings()) => {
   if (platform === 'tiktok') return num(settings.rpm_tiktok, 60);
   if (platform === 'youtube') return num(settings.rpm_youtube, 30);
+  // РФ-площадки: VK и RUTUBE платят только за горизонталь, где реклама
+  // вставляется в ролики. Клипы и Telegram не платят вовсе — 0, а не «среднее».
+  if (platform === 'vk_video') return num(settings.rpm_vk_video, 90);
+  if (platform === 'rutube') return num(settings.rpm_rutube, 80);
+  if (platform === 'vk_clips' || platform === 'telegram') return 0;
   return num(settings.rpm_reels, 120);
 };
 

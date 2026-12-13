@@ -12,6 +12,7 @@
 // Ничего не «делается само» в фоне: каждое действие запускается явно из UI,
 // потому что рендер 15-минутной серии — это минуты CPU, а не секунды.
 // ─────────────────────────────────────────────────────────────────────────────
+import { STYLE_IDS, styleGuide } from './imagestyle.js';
 import fs from 'node:fs';
 import path from 'node:path';
 import { db, getSettings, nowIso } from '../core/db.js';
@@ -113,11 +114,24 @@ export function genres() {
 }
 
 /** Создание сериала: библия строится сразу, чтобы UI показал мир и героев. */
-export function createSeries({ title, genre = 'zombie', premise = '', tone = 'cinematic', projectId = null, episodesPlanned = 6, episodeSec = 900, startAt = null }) {
+export function createSeries({ title, genre = 'zombie', premise = '', tone = 'cinematic', projectId = null, episodesPlanned = 6, episodeSec = 900, startAt = null, style = null }) {
   const cleanTitle = String(title || '').trim().slice(0, 120);
   if (!cleanTitle) throw new Error('Нужно название сериала');
   const g = SERIES_GENRES[genre] ? genre : 'zombie';
   const bible = buildBible({ title: cleanTitle, genre: g, premise, tone });
+  // Явный стиль сильнее жанрового: «хоррор, но пластилиновый» — валидный выбор.
+  if (style && STYLE_IDS.includes(String(style))) {
+    const st = styleGuide(String(style));
+    bible.visual = {
+      ...bible.visual,
+      style: st.id,
+      palette: st.palette,
+      look: st.id === 'photo'
+        ? 'документальная камера, естественный свет, холодные тени, без глянца'
+        : `${st.label.toLowerCase()}: ${st.prompt.split(', ').slice(0, 3).join(', ')}`,
+      grain: st.id === 'photo',
+    };
+  }
   const id = uid('sr_');
   const now = nowIso();
   const episodes_planned = clamp(num(episodesPlanned, 6), 3, 8);
@@ -1045,6 +1059,8 @@ export function seriesOverview() {
   return {
     series: rows,
     genres: SERIES_GENRES_LIST,
+    // стили кадра: мультик, аниме, пластилин, фото — с подсказкой, что даёт
+    styles: STYLE_IDS.map((id) => styleGuide(id)),
     render: seriesRenderInfo(),
     frames: framesStatus(),
     autopilot: {

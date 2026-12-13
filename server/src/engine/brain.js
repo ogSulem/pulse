@@ -291,6 +291,11 @@ const PLATFORM_HASHTAG_BASE = {
   tiktok: ['рек', 'врек', 'fyp', 'тикток', 'рекомендации', 'тренд'],
   reels: ['reels', 'рилс', 'тренды'],
   youtube: ['shorts', 'шортс', 'youtubeshorts'],
+  // РФ: теги работают иначе — «рек/врек» здесь мусор, важнее тема и город
+  vk_clips: ['клипы', 'мультики', 'нейросеть', 'искусство', 'творчество'],
+  vk_video: ['видео', 'мультсериал', 'истории', 'обзор'],
+  rutube: ['рутьюб', 'мультсериал', 'shorts', 'истории'],
+  telegram: ['канал', 'видео', 'мультики'],
 };
 
 export function hashtagsFor(project, platform = 'reels', idea = {}, limit = 8) {
@@ -405,18 +410,26 @@ export function buildUtmUrl(product, platform = 'reels', extra = {}) {
 
 export function platformCaption(script, platform, product = null) {
   const tags = (script.hashtags || []).map((t) => `#${String(t).replace(/^#/, '')}`);
-  const cta = platform === 'tiktok'
-    ? 'Ссылка в профиле · сохрани, чтобы попробовать'
-    : platform === 'youtube'
-      // у Shorts ссылка в описании кликабельна, а «до конца» — главный сигнал удержания
-      ? 'Ссылка ниже · досмотри до конца, там развязка'
-      : 'Ссылка в описании · сохрани пост';
+  const CTA = {
+    // у TikTok ссылки не кликабельны — ведём через профиль и закреп
+    tiktok: 'Ссылка в профиле · сохрани, чтобы попробовать',
+    // у Shorts ссылка в описании кликабельна, а «до конца» — главный сигнал удержания
+    youtube: 'Ссылка ниже · досмотри до конца, там развязка',
+    reels: 'Ссылка в описании · сохрани пост',
+    // РФ: клип ведёт в сообщество, где лежит горизонтальный ролик и продукт
+    vk_clips: 'Продолжение и все серии — в сообществе · подпишись, чтобы не пропустить',
+    vk_video: 'Таймкоды ниже · подпишись на новые серии',
+    rutube: 'Все серии — в плейлисте · подпишись, чтобы не пропустить',
+    telegram: 'Ссылка на продукт — в закреплённом сообщении',
+  };
+  const cta = CTA[platform] || CTA.reels;
   // placement=video → продукт живёт в кадре, описание остаётся чистым
   const productLine = product?.url && (product.placement || 'both') !== 'video'
     ? `\n\n${product.name}: ${buildUtmUrl(product, platform)}`
     : '';
-  // YouTube: 3–5 тегов, остальное — шум; TikTok/Reels держим до 8
-  const tagLine = (platform === 'youtube' ? tags.slice(0, 5) : tags).join(' ');
+  // YouTube и VK: 3–5 тегов, остальное — шум; TikTok/Reels держим до 8
+  const fewTags = platform === 'youtube' || platform === 'vk_clips';
+  const tagLine = (fewTags ? tags.slice(0, 5) : tags).join(' ');
   // YouTube обрезает описание по 5000 байт — держим запас, чтобы не потерять маркировку
   const text = `${script.caption || ''}${productLine}\n\n${cta}\n${tagLine}`.trim();
   if (platform === 'youtube' && Buffer.byteLength(text, 'utf8') > 4800) {

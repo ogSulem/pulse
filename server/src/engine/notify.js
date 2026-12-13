@@ -101,6 +101,18 @@ export function digestData({ hours = 24 } = {}) {
 
   const deadJobs = db.prepare(`SELECT type, last_error FROM jobs WHERE status = 'dead' ORDER BY updated_at DESC LIMIT 3`).all();
 
+  // Ручные площадки (VK, RUTUBE, Telegram): пакет собран, но автор ещё не
+  // выложил ролик. Без напоминания такой ролик тихо висит неделю и «ломает»
+  // график — а в сводке это выглядит как «всё хорошо».
+  const uploadRows = db.prepare(`SELECT p.id, p.platform, p.title, p.scheduled_at, a.handle
+      FROM publications p LEFT JOIN accounts a ON a.id = p.account_id
+      WHERE p.manual_status = 'awaiting_upload' ORDER BY p.scheduled_at ASC`).all();
+  const uploads = uploadRows.map((r) => ({
+    id: r.id, platform: r.platform, title: r.title, handle: r.handle,
+    label: { vk_clips: 'VK Клипы', vk_video: 'VK Видео', rutube: 'RUTUBE', telegram: 'Telegram' }[r.platform] || r.platform,
+    days: r.scheduled_at ? Math.max(0, Math.floor((Date.now() - new Date(r.scheduled_at).getTime()) / 86400000)) : 0,
+  }));
+
   return {
     since,
     published: published.n,
@@ -117,6 +129,8 @@ export function digestData({ hours = 24 } = {}) {
     conversionRevenue: (convs.s || 0) / 100,
     blockers,
     deadJobs,
+    uploads,
+    awaitingUpload: uploads.length,
   };
 }
 
@@ -137,6 +151,14 @@ export function digestText(data = digestData()) {
     if (data.gates.voice) parts.push(`озвучка: ${data.gates.voice}`);
     if (data.gates.ready) parts.push(`публикация: ${data.gates.ready}`);
     lines.push(`Ждут вашего шага: ${parts.join(' · ')}`);
+  }
+  // Ждут выгрузки: ручной шаг, который легко забыть, а без него ролик не вышел
+  if (data.awaitingUpload) {
+    const byPlatform = {};
+    for (const u of data.uploads) byPlatform[u.label] = (byPlatform[u.label] || 0) + 1;
+    lines.push(`📤 Ждут выгрузки: ${Object.entries(byPlatform).map(([k, v]) => `${k}: ${v}`).join(' · ')}`);
+    const old = data.uploads.filter((u) => u.days >= 3)[0];
+    if (old) lines.push(`Первый завис на ${old.days} дн.: «${esc(String(old.title || '').slice(0, 60))}»`);
   }
   if (data.failedJobs) lines.push(`⚠️ Упало задач: ${data.failedJobs}`);
   if (data.blockers.length) lines.push(`⛔️ Мешает заработать: ${esc(data.blockers.join('; '))}`);

@@ -12,6 +12,16 @@ const STATUS_OPTIONS = [
   { id: 'blocked', label: 'Блокировка' },
 ];
 
+// Честная подпись под каждой РФ-площадкой: где платят, а где только охват.
+// Один словарь на форму и на карточки — чтобы «клипы платят» не появилось
+// случайно в одном месте и исчезло в другом.
+const PLATFORM_MONEY = {
+  rutube: 'Платит по охватам: 2 видео «Для всех» и 20 000 просмотров. Нужен статус самозанятого, видеоряд — уникальный.',
+  vk_video: 'Платит за горизонталь от 3 минут: 1000 подписчиков и 30 000 минут за 90 дней. ИИ-видео могут не засчитать.',
+  vk_clips: 'Не платит за просмотры: клипы приводят зрителя в сообщество и на VK Видео.',
+  telegram: 'Не платит за просмотры: канал собирает аудиторию и ведёт на продукт.',
+};
+
 const blank = { platform: 'reels', handle: '', display_name: '', daily_limit: 3, min_gap_min: 90, window_start: '09:00', window_end: '23:00', status: 'warmup', project_id: '' };
 
 export default function Accounts() {
@@ -265,11 +275,29 @@ export default function Accounts() {
         <div className="form-grid">
           <Field label="Площадка">
             <select className="select" value={form.platform} onChange={(e) => setForm({ ...form, platform: e.target.value })}>
-              <option value="reels">Instagram Reels</option>
-              <option value="tiktok">TikTok</option>
-              <option value="youtube">YouTube Shorts</option>
+              <optgroup label="Россия — там платят">
+                <option value="rutube">RUTUBE</option>
+                <option value="vk_video">VK Видео</option>
+              </optgroup>
+              <optgroup label="Россия — воронка и охват">
+                <option value="vk_clips">VK Клипы</option>
+                <option value="telegram">Telegram</option>
+              </optgroup>
+              <optgroup label="Прежние площадки">
+                <option value="youtube">YouTube Shorts</option>
+                <option value="tiktok">TikTok</option>
+                <option value="reels">Instagram Reels</option>
+              </optgroup>
             </select>
           </Field>
+          {PLATFORM_MONEY[form.platform] && (
+            <div className="span-2">
+              <div className={form.platform === 'vk_clips' || form.platform === 'telegram' ? 'notice' : 'notice accent'}>
+                <Icon name="info" size={14} />
+                <span>{PLATFORM_MONEY[form.platform]}</span>
+              </div>
+            </div>
+          )}
           <Field label="Бренд / проект" hint="Аккаунт получает ролики только своего проекта. «Универсальный» — любой проект">
             <select className="select" value={form.project_id || ''} onChange={(e) => setForm({ ...form, project_id: e.target.value })}>
               <option value="">Универсальный</option>
