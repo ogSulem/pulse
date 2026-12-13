@@ -2,6 +2,12 @@ export const PLATFORM_LABELS = {
   reels: 'Instagram Reels',
   tiktok: 'TikTok',
   youtube: 'YouTube Shorts',
+  // РФ-площадки: подписи рядом с остальными, чтобы пульт и карточки не
+  // показывали «vk_video» вместо названия
+  vk_clips: 'VK Клипы',
+  vk_video: 'VK Видео',
+  rutube: 'RUTUBE',
+  telegram: 'Telegram',
 };
 
 export const platformLabel = (platform) => PLATFORM_LABELS[platform] || platform || '—';

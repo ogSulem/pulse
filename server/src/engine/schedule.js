@@ -21,6 +21,12 @@ export const PLATFORM_PEAKS = {
   reels: { hours: [11, 12, 13, 18, 19, 20, 21], label: 'обед и вечер' },
   tiktok: { hours: [7, 8, 12, 13, 17, 18, 19, 20, 21, 22], label: 'утро, обед, вечер' },
   youtube: { hours: [9, 11, 14, 17, 18, 20], label: 'день и вечерний прайм' },
+  // РФ: вечернее окно 19:00–22:00 по Москве — после работы и в «диванный» прайм;
+  // утро в выходные работает хуже, поэтому пик вечерний, а не утренний
+  vk_clips: { hours: [12, 13, 18, 19, 20, 21, 22], label: 'обед и вечер 19:00–22:00' },
+  vk_video: { hours: [19, 20, 21, 22], label: 'вечерний прайм' },
+  rutube: { hours: [11, 12, 19, 20, 21, 22], label: 'обед и вечерний прайм' },
+  telegram: { hours: [9, 13, 18, 20, 21, 22], label: 'утро, обед и вечер' },
 };
 
 const priorScore = (hour, platform) => {
@@ -178,7 +184,7 @@ export function scheduleInsights({ days = 45 } = {}) {
   const windows = accountWindows(null);
   const start = Math.min(...windows.map((w) => w.start));
   const end = Math.max(...windows.map((w) => w.end));
-  const list = (platforms.length ? platforms : ['reels', 'tiktok', 'youtube']).map((platform) => {
+  const list = (platforms.length ? platforms : ['vk_clips', 'rutube', 'youtube', 'tiktok', 'reels']).map((platform) => {
     const rows = hourScores(platform, { days });
     const inWindow = rows.filter((r) => r.hour * 60 >= start && r.hour * 60 + 30 <= end);
     const candidates = inWindow.length ? inWindow : rows;

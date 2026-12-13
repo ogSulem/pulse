@@ -412,7 +412,7 @@ export default function Series() {
   const [busy, setBusy] = useState('');
   const [createOpen, setCreateOpen] = useState(false);
   const [episodeId, setEpisodeId] = useState(null);
-  const [form, setForm] = useState({ title: '', genre: 'zombie', premise: '', episodes_planned: 6, episode_min: 15 });
+  const [form, setForm] = useState({ title: '', genre: 'zombie', premise: '', episodes_planned: 6, episode_min: 15, style: '' });
 
   const load = async (keepId = null) => {
     try {
@@ -465,6 +465,8 @@ export default function Series() {
       const created = await api.createSeries({
         title: form.title.trim(),
         genre: form.genre,
+        // стиль необязателен: пустое значение = стиль жанра (мультик → cartoon)
+        style: form.style || undefined,
         premise: form.premise,
         episodes_planned: form.episodes_planned,
         episode_sec: Math.round(form.episode_min * 60),
@@ -489,6 +491,11 @@ export default function Series() {
   const episodes = detail?.episode_list || [];
   const econ = detail?.economics;
   const genres = overview?.genres || [];
+  // Стиль по умолчанию — стиль выбранного жанра: выбрал «Мультсериал» и сразу
+  // видишь, что кадры будут рисованные, а не фотореалистичные.
+  const genreStyle = genres.find((g) => g.id === form.genre)?.style || 'photo';
+  const styleId = form.style || genreStyle;
+  const styleInfo = (overview?.styles || []).find((st) => st.id === styleId);
 
   const nextStep = useMemo(() => {
     if (!detail) return null;
@@ -728,9 +735,29 @@ export default function Series() {
           <Field label="Жанр">
             <select className="input" value={form.genre} onChange={(e) => setForm({ ...form, genre: e.target.value })}>
               {genres.map((g) => (
-                <option key={g.id} value={g.id}>{g.label} · {g.rpm[0]}–{g.rpm[1]} ₽</option>
+                <option key={g.id} value={g.id}>
+                  {g.animated ? `🎬 ${g.label} — мультик` : g.label} · {g.rpm[0]}–{g.rpm[1]} ₽
+                </option>
               ))}
             </select>
+          </Field>
+          <Field label="Стиль кадра" hint={styleInfo?.craft || 'Фотореализм: для серьёзных историй'} span>
+            <div className="row wrap" style={{ gap: 6 }}>
+              {(overview?.styles || []).map((st) => {
+                const active = styleId === st.id;
+                return (
+                  <button
+                    key={st.id}
+                    type="button"
+                    className={active ? 'btn btn-primary btn-sm' : 'btn btn-ghost btn-sm'}
+                    onClick={() => setForm({ ...form, style: st.id })}
+                    title={st.craft}
+                  >
+                    {st.label}
+                  </button>
+                );
+              })}
+            </div>
           </Field>
           <Field label="Минут в серии" hint="8–15 минут включают мид-роллы">
             <input className="input" type="number" min={8} max={30} value={form.episode_min} onChange={(e) => setForm({ ...form, episode_min: Number(e.target.value) })} />

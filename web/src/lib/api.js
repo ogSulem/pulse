@@ -208,6 +208,12 @@ export const api = {
   growthPlaybook: (accountId) => request(`/growth/playbook/${accountId}`),
   growthPlan: (params = {}) => request(`/growth/plan?${new URLSearchParams(params)}`),
   growthKnowledge: () => request('/growth/knowledge'),
+  // РФ-рынок: площадки, программы, дорожная карта и чек-лист готовности
+  ruMarket: () => request('/ru/market'),
+  ruReadiness: (params = {}) => request(`/ru/readiness?${new URLSearchParams(params)}`),
+  /** Автор выложил ролик вручную в VK/RUTUBE — фиксируем выход */
+  markUploaded: (id, url = '') => request(`/publications/${id}/uploaded`, { method: 'POST', body: { url } }),
+  setPublicationStats: (id, stats) => request(`/publications/${id}/stats`, { method: 'POST', body: stats }),
   growthAudit: () => request('/growth/audit'),
   episodeGate: (id) => request(`/episodes/${id}/gate`),
 

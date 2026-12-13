@@ -23,7 +23,8 @@ import {
   contentPlan, platformKnowledge, platformAudit, PLATFORM_PLAYBOOK,
 } from '../engine/growth.js';
 import { checkCompliance, PLATFORM_RULES, disclosureText, saveCompliance } from '../engine/compliance.js';
-import { PLATFORM_LABELS, PLATFORM_API_LIMITS, PLATFORMS } from '../engine/limits.js';
+import { PLATFORM_LABELS, PLATFORM_API_LIMITS, PLATFORMS, API_PLATFORMS, MANUAL_PLATFORMS, HORIZONTAL_PLATFORMS } from '../engine/limits.js';
+import { ruMarket, ruReadiness, RU_PLATFORMS, RU_VERTICAL, RU_HORIZONTAL, VK_VIDEO_PROGRAM, RUTUBE_PROGRAM } from '../engine/ru.js';
 import { studio, buildPackage, promotionDecision, PROMO_SHARE } from '../engine/creative.js';
 import { encryptSecret, decryptSecret, maskSecret } from '../core/secrets.js';
 import { scoreViral, saveViral, recalibrate } from '../engine/viral.js';
@@ -697,6 +698,16 @@ api.get('/today', (_req, res) => {
   res.json({
     money: moneySummaryCached({ days: 30 }),
     waiting,
+    // ручные площадки (VK, RUTUBE): пакет собран, но ролик ещё не выложен.
+    // Это такое же «ждёт человека», как гейт, только шаг физический.
+    uploads: (() => {
+      try {
+        return db.prepare(`SELECT p.id, p.platform, p.title, p.scheduled_at, a.handle
+            FROM publications p LEFT JOIN accounts a ON a.id = p.account_id
+            WHERE p.manual_status = 'awaiting_upload' ORDER BY p.scheduled_at ASC LIMIT 12`).all()
+          .map((r) => ({ ...r, label: PLATFORM_LABELS[r.platform] || r.platform }));
+      } catch { return []; }
+    })(),
     // сводка роста считается тяжелее остального (агрегаты по публикациям), но
     // она нужна только блоку «что мешает»; при сбое экран не должен падать
     audit: (() => { try { return platformAudit(); } catch { return null; } })(),
@@ -737,7 +748,17 @@ api.get('/episodes/:id', (req, res) => {
   if (!e) return res.status(404).json({ error: 'not_found' });
   const publications = db.prepare(`SELECT pb.*, a.handle, a.avatar_hue FROM publications pb
     LEFT JOIN accounts a ON a.id = pb.account_id WHERE pb.episode_id = ? ORDER BY pb.variant`).all(e.id)
-    .map((p) => ({ ...p, hashtags: parseJson(p.hashtags, []) }));
+    .map((p) => {
+      const pkg = parseJson(p.upload_package, null);
+      return {
+        ...p,
+        hashtags: parseJson(p.hashtags, []),
+        // ручной пакет: файл, описание и ссылка на студию — то, без чего автор
+        // не сможет выложить ролик в VK или RUTUBE
+        upload: pkg ? { ...pkg, status: p.manual_status || 'awaiting_upload' } : null,
+        manual: MANUAL_PLATFORMS.includes(p.platform),
+      };
+    });
   const script = e.script_id ? db.prepare('SELECT * FROM scripts WHERE id = ?').get(e.script_id) : null;
   res.json({
     ...episodeRow(e),
@@ -1065,9 +1086,13 @@ api.post('/accounts', (req, res) => {
   if (!b.handle) return res.status(400).json({ error: 'validation', message: 'Укажите @handle аккаунта' });
   const id = uid('ac_');
   const ts = nowIso();
-  if (b.platform && !['reels', 'tiktok', 'youtube'].includes(b.platform)) {
-    return res.status(400).json({ error: 'validation', message: 'Площадка должна быть reels, tiktok или youtube' });
+  if (b.platform && !PLATFORMS.includes(b.platform)) {
+    return res.status(400).json({ error: 'validation', message: `Площадка должна быть одной из: ${PLATFORMS.join(', ')}` });
   }
+  // Ручная площадка без токена — нормальный сценарий: VK и RUTUBE не отдают
+  // API публикации, ролик готовится пакетом. Ставим режим «вручную», чтобы
+  // автопилот не ждал от площадки токен, которого не будет.
+  if (b.platform && MANUAL_PLATFORMS.includes(b.platform) && !b.control_mode) b.control_mode = 'manual';
   const platform = b.platform || 'reels';
   const projectId = b.project_id && db.prepare('SELECT id FROM projects WHERE id = ?').get(b.project_id) ? b.project_id : null;
   const mode = CONTROL_MODES.includes(String(b.control_mode || '')) ? String(b.control_mode) : null;
@@ -1126,7 +1151,7 @@ api.patch('/accounts/:id', (req, res) => {
     const pid = req.body.project_id;
     patch.project_id = pid && db.prepare('SELECT id FROM projects WHERE id = ?').get(pid) ? pid : null;
   }
-  if ('platform' in (req.body || {}) && ['reels', 'tiktok', 'youtube'].includes(req.body.platform)) patch.platform = req.body.platform;
+  if ('platform' in (req.body || {}) && PLATFORMS.includes(req.body.platform)) patch.platform = req.body.platform;
   if ('persona' in (req.body || {})) patch.persona = JSON.stringify(req.body.persona || {});
   if ('control_mode' in (req.body || {})) {
     const mode = String(req.body.control_mode || '');
@@ -1220,6 +1245,125 @@ api.get('/channels/:id/history', (req, res) => {
 // ─── Монетизация ────────────────────────────────────────────────────────────
 api.get('/monetization', (req, res) => {
   res.json(monetizationBoard({ projectId: req.query.projectId || req.query.project_id || null }));
+});
+
+/**
+ * Российский рынок целиком: площадки, условия программ, дорожная карта,
+ * тренды и подсказки по мультконтенту. Один запрос — один экран.
+ */
+api.get('/ru/market', (_req, res) => {
+  const accounts = db.prepare('SELECT platform, handle, followers, status FROM accounts').all();
+  res.json(ruMarket({ accounts }));
+});
+
+/** Готовность конкретного ролика к РФ-площадке: чек-лист, а не обещание. */
+api.get('/ru/readiness', (req, res) => {
+  const platform = String(req.query.platform || '');
+  if (!RU_PLATFORMS[platform]) return res.status(400).json({ error: 'validation', message: 'Неизвестная РФ-площадка' });
+  const episode = req.query.episodeId ? db.prepare('SELECT * FROM episodes WHERE id = ?').get(req.query.episodeId) : null;
+  // длительность: сначала явный параметр, потом факт публикации, потом прогноз
+  // ролика — у эпизода своей колонки duration_sec нет, и «0 минут» выглядело бы
+  // как ошибка автора, а не как отсутствие данных
+  // длительность берём из сценария эпизода (там реальные сцены), затем из
+  // параметра запроса. Колонки duration_sec у эпизода нет — не выдумываем её.
+  const script = episode?.script_id ? db.prepare('SELECT duration_sec FROM scripts WHERE id = ?').get(episode.script_id) : null;
+  const durationSec = num(req.query.durationSec, num(script?.duration_sec, 0));
+  const acc = db.prepare('SELECT COALESCE(SUM(followers),0) f FROM accounts WHERE platform = ?').get(platform);
+  const views = db.prepare(`SELECT COALESCE(SUM(p.views),0) v FROM publications p JOIN accounts a ON a.id = p.account_id WHERE a.platform = ?`).get(platform)?.v || 0;
+  res.json(ruReadiness({
+    platform,
+    durationSec,
+    orientation: req.query.orientation || (HORIZONTAL_PLATFORMS.includes(platform) ? 'horizontal' : 'vertical'),
+    uniqueFootage: req.query.unique !== '0',
+    aiGenerated: Number(getSettings().ai_label ?? 1) === 1,
+    status: getSettings().tax_status || 'person',
+    followers: Number(acc?.f || 0),
+    views: Number(views),
+  }));
+});
+
+/**
+ * Автор выложил ролик в студии площадки — фиксируем выход. До этого ручная
+ * публикация висит «ждёт выгрузки»: иначе аналитика считала бы охват у ролика,
+ * которого нет на площадке.
+ */
+api.post('/publications/:id/uploaded', (req, res) => {
+  const pub = db.prepare('SELECT * FROM publications WHERE id = ?').get(req.params.id);
+  if (!pub) return res.status(404).json({ error: 'not_found' });
+  if (!MANUAL_PLATFORMS.includes(pub.platform)) {
+    return res.status(400).json({ error: 'validation', message: 'Эта площадка публикуется через API — отмечать выгрузку не нужно' });
+  }
+  const url = String(req.body?.url || '').trim();
+  if (url && !/^https?:\/\//i.test(url)) return res.status(400).json({ error: 'validation', message: 'Ссылка должна начинаться с http(s)://' });
+  const ts = nowIso();
+  db.prepare("UPDATE publications SET status = 'published', published_at = ?, manual_status = 'uploaded', manual_at = ?, url = CASE WHEN ? != '' THEN ? ELSE url END WHERE id = ?")
+    .run(ts, ts, url, url, pub.id);
+  // эпизод становится вышедшим только когда все его ручные публикации выгружены
+  const waiting = db.prepare("SELECT COUNT(*) n FROM publications WHERE episode_id = ? AND manual_status = 'awaiting_upload'").get(pub.episode_id)?.n || 0;
+  if (!waiting) {
+    const anyLive = db.prepare("SELECT COUNT(*) n FROM publications WHERE episode_id = ? AND status = 'published'").get(pub.episode_id)?.n || 0;
+    if (anyLive) {
+      db.prepare("UPDATE episodes SET status = 'published', stage = 'published', published_at = COALESCE(published_at, ?), error = NULL, updated_at = ? WHERE id = ? AND status != 'published'")
+        .run(ts, ts, pub.episode_id);
+    }
+  }
+  log({
+    level: 'success', actor: 'user', action: 'publication.uploaded', entityType: 'publication', entityId: pub.id,
+    message: `${PLATFORM_LABELS[pub.platform] || pub.platform}: выгрузка подтверждена${url ? ` — ${url}` : ''}`,
+    meta: { platform: pub.platform, waiting },
+  });
+  res.json({ ok: true, id: pub.id, status: 'published', waiting });
+});
+
+/**
+ * Автор вписал просмотры с площадки вручную. Для VK/RUTUBE/Telegram это
+ * единственный способ попасть в аналитику: API просмотров у них нет, а
+ * дорисовывать «модель роста» нельзя — по этим цифрам считается доход.
+ * Пишем прирост за день (metrics_daily хранит дельты), а итог — в публикацию.
+ */
+api.post('/publications/:id/stats', (req, res) => {
+  const pub = db.prepare('SELECT * FROM publications WHERE id = ?').get(req.params.id);
+  if (!pub) return res.status(404).json({ error: 'not_found' });
+  if (!MANUAL_PLATFORMS.includes(pub.platform)) {
+    return res.status(400).json({ error: 'validation', message: 'У этой площадки метрики приходят через API — ручной ввод перезаписал бы реальные цифры' });
+  }
+  if (pub.status !== 'published') {
+    return res.status(400).json({ error: 'validation', message: 'Сначала отметьте выгрузку ролика — иначе охват некуда отнести' });
+  }
+  const num = (v) => {
+    if (v === undefined || v === null || v === '') return null;
+    const n = Number(v);
+    return Number.isFinite(n) && n >= 0 ? Math.round(n) : null;
+  };
+  const input = { views: num(req.body?.views), likes: num(req.body?.likes), comments: num(req.body?.comments), shares: num(req.body?.shares) };
+  if (input.views === null) return res.status(400).json({ error: 'validation', message: 'Нужно неотрицательное число просмотров' });
+  // счётчики на площадке только растут: ввод меньше текущего — почти всегда
+  // опечатка (лишний ноль, вставка чужой строки), поэтому не затираем итог
+  if (input.views < (pub.views || 0)) {
+    return res.status(400).json({ error: 'validation', message: `Просмотры не могут уменьшаться: уже учтено ${pub.views || 0}` });
+  }
+  const dViews = input.views - (pub.views || 0);
+  const dLikes = Math.max(0, (input.likes ?? pub.likes) - (pub.likes || 0));
+  const dComments = Math.max(0, (input.comments ?? pub.comments) - (pub.comments || 0));
+  const dShares = Math.max(0, (input.shares ?? pub.shares) - (pub.shares || 0));
+  const day = nowIso().slice(0, 10);
+  db.transaction(() => {
+    db.prepare('UPDATE publications SET views = ?, likes = ?, comments = ?, shares = ? WHERE id = ?')
+      .run(input.views, input.likes ?? pub.likes, input.comments ?? pub.comments, input.shares ?? pub.shares, pub.id);
+    if (dViews > 0 || dLikes || dComments || dShares) {
+      db.prepare(`INSERT INTO metrics_daily (id, publication_id, day, views, likes, comments, shares, clicks, followers)
+        VALUES (?, ?, ?, ?, ?, ?, ?, 0, 0)
+        ON CONFLICT(id) DO UPDATE SET views = views + excluded.views, likes = likes + excluded.likes,
+          comments = comments + excluded.comments, shares = shares + excluded.shares`)
+        .run(`${pub.id}:${day}`, pub.id, day, dViews, dLikes, dComments, dShares);
+    }
+  })();
+  log({
+    level: 'info', actor: 'user', action: 'publication.stats', entityType: 'publication', entityId: pub.id,
+    message: `${PLATFORM_LABELS[pub.platform] || pub.platform}: просмотры ${pub.views || 0} → ${input.views}`,
+    meta: { platform: pub.platform, added: dViews },
+  });
+  res.json({ ok: true, id: pub.id, views: input.views, added: dViews });
 });
 
 // ─── Конкуренты ─────────────────────────────────────────────────────────────
@@ -1402,7 +1546,10 @@ api.get('/growth/audit', (_req, res) => {
 });
 
 api.get('/growth/trends', (req, res) => {
-  res.json(trendRadar({ days: clamp(num(req.query.days, 30), 7, 90) }));
+  // market=ru — только тренды, работающие в российской ленте: без хуков под
+  // TikTok, которого у РФ-автора нет
+  const market = req.query.market === 'ru' ? 'ru' : 'all';
+  res.json(trendRadar({ days: clamp(num(req.query.days, 30), 7, 90), market }));
 });
 
 api.get('/growth/hooks', (req, res) => {
@@ -1446,7 +1593,14 @@ api.get('/studio/options', (_req, res) => {
   res.json({
     projects,
     products,
-    platforms: PLATFORMS.map((p) => ({ id: p, label: PLATFORM_LABELS[p], limits: PLATFORM_API_LIMITS[p] })),
+    platforms: PLATFORMS.map((p) => ({
+      id: p, label: PLATFORM_LABELS[p], limits: PLATFORM_API_LIMITS[p],
+      // ручная выгрузка — не «недоделка», а факт площадки: у VK и RUTUBE нет
+      // открытого API публикации, Pulse собирает пакет и ведёт чек-лист
+      publish: API_PLATFORMS.includes(p) ? 'api' : 'manual',
+      family: RU_PLATFORMS[p]?.family || p,
+      monetized: p === 'vk_video' || p === 'rutube' || p === 'youtube' || p === 'tiktok',
+    })),
     promoShare: PROMO_SHARE,
   });
 });
@@ -2332,6 +2486,8 @@ api.patch('/settings', (req, res) => {
     'autopilot_global', 'manual_review', 'control_mode', 'cross_channel_warn', 'risk_threshold', 'max_daily_per_account', 'timezone',
     // площадки
     'tiktok_audited', 'tiktok_privacy', 'youtube_audited', 'ai_label', 'ad_label', 'min_viral_score', 'ads_enabled',
+    // РФ: статус для RUTUBE и участие в программах VK/RUTUBE; ставки РФ-площадок
+    'tax_status', 'vk_program', 'rutube_program', 'ru_market', 'rpm_vk_video', 'rpm_rutube',
     // деньги и себестоимость
     'currency', 'rpm_reels', 'rpm_tiktok', 'rpm_youtube', 'conv_rate', 'ctr_estimate', 'product_price', 'product_margin',
     'cost_video', 'cost_tts', 'cost_llm', 'cost_render', 'postback_key',
@@ -2343,6 +2499,8 @@ api.patch('/settings', (req, res) => {
   // режим контроля — только из известного набора: иначе сломанный клиент
   // запишет что угодно и конвейер начнёт вести себя непредсказуемо
   if ('control_mode' in patch && !CONTROL_MODES.includes(patch.control_mode)) delete patch.control_mode;
+  // статус — только известный набор: от него зависят условия RUTUBE и НПД
+  if ('tax_status' in patch && !['person', 'self', 'ip', 'legal'].includes(patch.tax_status)) patch.tax_status = 'person';
   const next = setSettings(patch);
   log({ level: 'info', actor: 'user', action: 'settings.updated', entityType: 'settings', message: 'Настройки конвейера изменены', meta: patch });
   res.json(next);
@@ -2378,7 +2536,11 @@ api.get('/export/:type', (req, res) => {
       JOIN episodes e ON e.id = pb.episode_id LEFT JOIN projects p ON p.id = pb.project_id LEFT JOIN accounts a ON a.id = pb.account_id
       ORDER BY pb.published_at DESC`).all(), [
       { title: 'ID', value: 'id' }, { title: 'Проект', value: 'project' }, { title: 'Ролик', value: 'title' },
-      { title: 'Тема', value: 'topic' }, { title: 'Площадка', value: 'platform' }, { title: 'Аккаунт', value: 'handle' },
+      // площадка — человеческим именем: «rutube» в отчёте для бухгалтера
+      // читается как опечатка, а не как название площадки
+      { title: 'Тема', value: 'topic' },
+      { title: 'Площадка', value: (r) => PLATFORM_LABELS[r.platform] || r.platform },
+      { title: 'Аккаунт', value: 'handle' },
       { title: 'Вариант', value: 'variant' }, { title: 'Просмотры', value: 'views' }, { title: 'Лайки', value: 'likes' },
       { title: 'Комменты', value: 'comments' }, { title: 'Репосты', value: 'shares' }, { title: 'Клики', value: 'clicks' },
       { title: 'CTR %', value: (r) => (r.views ? Math.round((r.clicks / r.views) * 1000) / 10 : 0) },
@@ -2484,6 +2646,8 @@ api.post('/series', (req, res) => {
       projectId: req.body?.projectId || req.body?.project_id || null,
       episodesPlanned: req.body?.episodes_planned,
       episodeSec: req.body?.episode_sec,
+      // стиль кадра: мультик, аниме, пластилин… Без него берётся стиль жанра.
+      style: req.body?.style || null,
     });
     res.status(201).json(series);
   } catch (err) {

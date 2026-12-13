@@ -27,6 +27,7 @@ const Growth = page(() => import('./pages/Growth.jsx'));
 const Desk = page(() => import('./pages/Desk.jsx'));
 const Competitors = page(() => import('./pages/Competitors.jsx'));
 const Monetization = page(() => import('./pages/Monetization.jsx'));
+const Russia = page(() => import('./pages/Russia.jsx'));
 const Accounts = page(() => import('./pages/Accounts.jsx'));
 const Transparency = page(() => import('./pages/Transparency.jsx'));
 const Products = page(() => import('./pages/Products.jsx'));
@@ -54,7 +55,8 @@ const ROUTE_TITLES = {
   'channels/accounts': ['Аккаунты', 'Подключение, квоты и защита от блокировок'],
   'channels/trust': ['Правила', 'Что автоматизировано, где нужен человек, какие лимиты'],
   'money/totals': ['Деньги', 'Доход, расход, ROI и окупаемость каждого ролика'],
-  'money/monetization': ['Монетизация', 'Пороги YouTube и Instagram и когда канал их пройдёт'],
+  'money/russia': ['Заработок в России', 'Где платят, тренды РФ и мультики: маршрут к первым деньгам'],
+  'money/monetization': ['Монетизация', 'Пороги YouTube, VK и RUTUBE и когда канал их пройдёт'],
   'money/analytics': ['Аналитика', 'Просмотры, CTR, подписчики и эффективность тем'],
   'money/ads': ['Реклама и бренды', 'Кампании, маркировка ОРД и спонсорские деньги'],
   'money/products': ['Продукты', 'Ссылки, UTM и шаблоны интеграции'],
@@ -146,6 +148,7 @@ function Shell({ data, refresh, refreshLight, loading }) {
     'channels/accounts': <Accounts />,
     'channels/trust': <Transparency />,
     'money/totals': <Money />,
+    'money/russia': <Russia />,
     'money/monetization': <Monetization />,
     'money/analytics': <Analytics />,
     'money/ads': <Ads />,

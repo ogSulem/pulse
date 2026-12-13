@@ -62,7 +62,11 @@ export const SECTIONS = [
     title: 'Деньги',
     sub: 'Прибыль, аналитика, реклама и продукты — всё, что приносит доход',
     tabs: [
+      // «Итоги» остаются первыми: адрес #/money открывает деньги, а не новый
+      // экран — иначе старые закладки и ссылки прыгают не туда.
       { id: 'totals', label: 'Итоги', icon: 'target' },
+      // «Россия» — сразу после: для РФ-автора это главный ответ «где платят»
+      { id: 'russia', label: 'Россия', icon: 'flag' },
       { id: 'monetization', label: 'Монетизация', icon: 'shield' },
       { id: 'analytics', label: 'Аналитика', icon: 'chart' },
       { id: 'ads', label: 'Реклама', icon: 'megaphone' },
@@ -98,6 +102,7 @@ export const LEGACY = {
   channels: ['channels', 'desk'],
   competitors: ['channels', 'competitors'],
   monetization: ['money', 'monetization'],
+  russia: ['money', 'russia'],
   growth: ['channels', 'growth'],
   accounts: ['channels', 'accounts'],
   transparency: ['channels', 'trust'],

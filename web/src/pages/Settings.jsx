@@ -361,6 +361,43 @@ export default function Settings({ refresh }) {
         </div>
       </div>
 
+      {/* ── РФ: статус и программы ────────────────────────────────────────── */}
+      <div className="card">
+        <div className="card-head">
+          <div>
+            <div className="card-title">Россия: статус и программы</div>
+            <div className="card-sub">от этого зависят условия RUTUBE и расчёт налога</div>
+          </div>
+          <Badge tone={String(settings.tax_status || 'person') === 'person' ? 'warn' : 'success'}>
+            {({ person: 'физлицо', self: 'самозанятый', ip: 'ИП', legal: 'юрлицо' })[settings.tax_status || 'person']}
+          </Badge>
+        </div>
+        <Field label="Налоговый статус" hint="RUTUBE платит только самозанятым, ИП и юрлицам. НПД для самозанятых — 4% с физлиц, 6% с юрлиц; с физлица НДФЛ удерживает сама площадка.">
+          <select className="input" value={settings.tax_status || 'person'} onChange={(e) => patch({ tax_status: e.target.value })}>
+            <option value="person">Физлицо — только охват, выплаты VK с удержанием НДФЛ</option>
+            <option value="self">Самозанятый (НПД) — выплаты RUTUBE доступны</option>
+            <option value="ip">ИП — выплаты RUTUBE и договоры с брендами</option>
+            <option value="legal">Юрлицо</option>
+          </select>
+        </Field>
+        <Toggle
+          checked={String(settings.vk_program) === '1'}
+          onChange={(v) => patch({ vk_program: v ? 1 : 0 })}
+          label="Канал уже в партнёрской программе VK Видео"
+          hint="1000 подписчиков, 30 000 минут за 90 дней и 3 горизонтальных ролика от 3 минут. Клипы и вертикаль не входят."
+        />
+        <Toggle
+          checked={String(settings.rutube_program) === '1'}
+          onChange={(v) => patch({ rutube_program: v ? 1 : 0 })}
+          label="Канал уже в партнёрской программе RUTUBE"
+          hint="2 видео «Для всех» и 20 000 просмотров; видеоряд должен быть уникальным, иначе монетизацию не подключат."
+        />
+        <div className="notice warn" style={{ marginTop: 10 }}>
+          <Icon name="shield" size={14} />
+          <span>VK вправе не засчитывать видео, созданное целиком с помощью ИИ — финальный монтаж и голос должны быть авторскими.</span>
+        </div>
+      </div>
+
       {/* ── Площадки и маркировка ─────────────────────────────────────────── */}
       <NotifyCard onToast={toast.push} />
 

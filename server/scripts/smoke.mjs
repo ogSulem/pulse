@@ -790,7 +790,14 @@ try {
   const { platformKnowledge } = await import('../src/engine/growth.js');
   const { PLATFORM_RULES } = await import('../src/engine/compliance.js');
   const k = platformKnowledge();
-  if (k.platforms.length !== 3) throw new Error('не все площадки описаны');
+  // Семь площадок: три прежние + четыре РФ. Проверяем, что описан каждый ключ
+  // из PLATFORM_RULES, а не «ровно три» — иначе добавление VK/RUTUBE ломает тест,
+  // хотя база знаний стала полнее.
+  if (k.platforms.length !== Object.keys(PLATFORM_RULES).length) throw new Error('не все площадки описаны');
+  const known = new Set(k.platforms.map((x) => x.platform));
+  for (const platform of Object.keys(PLATFORM_RULES)) {
+    if (!known.has(platform)) throw new Error(`площадка ${platform} есть в правилах, но не в базе знаний`);
+  }
   for (const pl of k.platforms) {
     if (pl.api.per24h !== PLATFORM_RULES[pl.platform].publishPer24h) {
       throw new Error(`${pl.platform}: лимит в базе ${pl.api.per24h} против правила ${PLATFORM_RULES[pl.platform].publishPer24h}`);
@@ -1954,7 +1961,10 @@ try {
   // и путь к деньгам. Экран «База знаний» не должен показывать пустоту.
   const { platformKnowledge } = await import('../src/engine/growth.js');
   const k = platformKnowledge();
-  if (k.platforms.length !== 3) throw new Error(`площадок ${k.platforms.length}, ожидалось 3`);
+  // Число площадок берём из единого списка, а не из магической «3»: добавление
+  // VK/RUTUBE расширяет базу, а не ломает проверку полноты.
+  const { PLATFORMS: ALL_PLATFORMS } = await import('../src/engine/limits.js');
+  if (k.platforms.length !== ALL_PLATFORMS.length) throw new Error(`площадок ${k.platforms.length}, ожидалось ${ALL_PLATFORMS.length}`);
   for (const pl of k.platforms) {
     if (!pl.api?.per24h) throw new Error(`${pl.platform}: нет лимита API`);
     if (!pl.fields?.captionMax) throw new Error(`${pl.platform}: нет лимита описания`);
@@ -2448,6 +2458,59 @@ try {
   db.prepare('DELETE FROM episodes WHERE id = ?').run(epId);
   db.prepare('DELETE FROM accounts WHERE id = ?').run(testAcc);
   ok('монетизация: пороги и уровни', `2026: ${rules2026.ads.watchHours} ч → 2027: ${rules2027.ads.watchHours} ч; fan → ads пройдены`);
+
+  // ── РФ-рынок: площадки, условия программ и мультстили ─────────────────────
+  const { VK_VIDEO_PROGRAM, RUTUBE_PROGRAM, RU_PLATFORMS, ruReadiness, ruRoadmap, ruMarket } = await import('../src/engine/ru.js');
+  if (VK_VIDEO_PROGRAM.watchMinutes !== 30_000 || VK_VIDEO_PROGRAM.followers !== 1000 || VK_VIDEO_PROGRAM.minDurationSec !== 180) {
+    throw new Error('пороги VK Видео разошлись с правилами программы');
+  }
+  if (VK_VIDEO_PROGRAM.verticalAllowed !== false) throw new Error('вертикаль не должна входить в программу VK');
+  if (RUTUBE_PROGRAM.views !== 20_000 || RUTUBE_PROGRAM.requiresStatus !== true) throw new Error('пороги RUTUBE неверны');
+  if (RU_PLATFORMS.vk_clips.monetized !== false) throw new Error('клипы помечены как источник дохода');
+  // чек-лист: рутюб без статуса самозанятого не должен пропускать
+  const rutubeNoStatus = ruReadiness({ platform: 'rutube', status: 'person', orientation: 'horizontal', uniqueFootage: true, views: 25000 });
+  if (rutubeNoStatus.items.find((i) => i.key === 'status')?.ok) throw new Error('RUTUBE пропустил физлицо без статуса');
+  const vkShort = ruReadiness({ platform: 'vk_video', durationSec: 60, orientation: 'vertical', followers: 5000 });
+  if (vkShort.items.find((i) => i.key === 'orientation')?.ok) throw new Error('VK принял вертикаль в программу');
+  if (vkShort.items.find((i) => i.key === 'duration')?.ok) throw new Error('VK принял ролик короче 3 минут');
+  // дорожная карта: без аккаунтов предлагает RUTUBE как ближайший порог
+  const roadmap = ruRoadmap({ accounts: [] });
+  if (!roadmap.steps.some((st) => st.platform === 'rutube')) throw new Error('план не предлагает ближайший порог RUTUBE');
+  const market = ruMarket({ accounts: [{ platform: 'rutube', followers: 10 }, { platform: 'vk_clips', followers: 10 }] });
+  if (!market.trends.length || !market.craft.length) throw new Error('РФ-тренды или правила мультиков пусты');
+  if (!market.monetization.platforms.some((x) => x.id === 'dzen' && /не монетизируется/.test(x.caveat))) {
+    throw new Error('не описано, что видео в Дзене не монетизируется');
+  }
+  ok('РФ: площадки и условия', `VK ${VK_VIDEO_PROGRAM.followers} подп./${VK_VIDEO_PROGRAM.watchMinutes} мин · RUTUBE ${RUTUBE_PROGRAM.views} просмотров · клипы — воронка`);
+
+  // мультстили: стиль доходит до промпта и до жанра серии
+  const { stylizePrompt } = await import('../src/providers/image.js');
+  const { buildBible: bibleFor, SERIES_GENRES_LIST: genreList } = await import('../src/engine/serial.js');
+  const photoPrompt = stylizePrompt('лес на рассвете');
+  const cartoonPrompt = stylizePrompt('лес на рассвете', { style: 'cartoon' });
+  if (!/photorealistic/.test(photoPrompt)) throw new Error('фотореализм перестал добавляться по умолчанию');
+  // «photorealistic» остаётся в negative-части (avoid: …) — проверяем позитивную
+  const positive = cartoonPrompt.split('avoid:')[0];
+  if (/photorealistic/.test(positive) || !/cartoon/.test(positive)) throw new Error('мультстиль не заменил фотореализм');
+  if (!/avoid:.*photorealistic/.test(cartoonPrompt)) throw new Error('мультстиль не запретил фотореализм');
+  const cartoonBible = bibleFor({ title: 'Мульт', genre: 'cartoon' });
+  if (cartoonBible.visual.style !== 'cartoon' || cartoonBible.visual.palette !== 'amber') throw new Error('жанр мультика не задал стиль и палитру');
+  const noirBible = bibleFor({ title: 'Нуар', genre: 'noir' });
+  if (noirBible.visual.style !== 'photo') throw new Error('серьёзный жанр перестал быть фотореалистичным');
+  if (!genreList.some((g) => g.id === 'cartoon' && g.animated)) throw new Error('мультжанр не помечен как мультик');
+  ok('мультстили', `cartoon → ${cartoonBible.visual.palette}, kids → storybook, фотореализм по умолчанию`);
+
+  // РФ-лимиты решают, пройдёт ли ролик модерацию: заголовок VK/RUTUBE/Telegram
+  // обрезается на 100 символах, описание — по байтам площадки.
+  const { PLATFORM_RULES: RU_RULES } = await import('../src/engine/compliance.js');
+  for (const pl of ['vk_video', 'vk_clips', 'rutube', 'telegram']) {
+    const long = checkCompliance({ title: 'Я'.repeat(150), platform: pl });
+    const max = RU_RULES[pl].titleMax;
+    if (!long.blocking.some((b) => b.id === 'title-length')) throw new Error(`${pl}: заголовок ${150} симв. не заблокирован при лимите ${max}`);
+    const fit = checkCompliance({ title: 'Я'.repeat(max), platform: pl });
+    if (fit.blocking.some((b) => b.id === 'title-length')) throw new Error(`${pl}: заголовок ровно ${max} симв. зря заблокирован`);
+  }
+  ok('РФ: лимиты заголовка', '150 симв. блокируется, ровно 100 — проходит (VK/RUTUBE/Telegram)');
 
   // дневной снимок идемпотентен
   const snap1 = snapshotChannels();

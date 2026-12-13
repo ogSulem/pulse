@@ -25,6 +25,7 @@
 // ─────────────────────────────────────────────────────────────────────────────
 import { db, getSettings, nowIso } from '../core/db.js';
 import { rpmFor } from './money.js';
+import { VK_VIDEO_PROGRAM, RUTUBE_PROGRAM, RU_PLATFORMS } from './ru.js';
 
 const DAY = 86400000;
 
@@ -161,6 +162,7 @@ export function channelLadder(accountOrId, { asOf = new Date() } = {}) {
     : platform === 'tiktok' ? 'tiktok' : 'youtube';
 
   if (family === 'tiktok') return tiktokLadder({ account, pace, followers, views30 });
+  if (RU_PLATFORMS[platform]) return ruLadder({ account, pace });
 
   if (family === 'instagram') {
     const igViews90 = db.prepare(`
@@ -358,6 +360,74 @@ function tiktokLadder({ account, pace, followers, views30 }) {
   };
 }
 
+/**
+ * Лестница для российских площадок. Считать VK по порогам YouTube — значит
+ * обещать выплаты, которых нет: у VK часы идут только с горизонтали от 3 минут,
+ * у RUTUBE порог в просмотрах, а клипы не монетизируются вообще.
+ */
+function ruLadder({ account, pace }) {
+  const platform = String(account.platform);
+  const info = RU_PLATFORMS[platform];
+  const followers = Number(account.followers) || 0;
+  const stat = (() => {
+    try {
+      const q = db.prepare(`SELECT COUNT(*) n, COALESCE(SUM(p.views),0) views,
+          COALESCE(SUM(CASE WHEN p.status = 'published' THEN 1 ELSE 0 END),0) published
+        FROM publications p WHERE p.account_id = ?`).get(account.id);
+      return { posts: Number(q?.published || 0), views: Number(q?.views || 0) };
+    } catch { return { posts: 0, views: 0 }; }
+  })();
+  // минуты смотрят только у горизонтали: вертикаль в программу VK не входит
+  const watchMinutes = db.prepare(`SELECT COALESCE(SUM(CASE WHEN p.watch_avg > 0 THEN p.views * p.watch_avg / 100.0 ELSE p.views * 0.35 END),0) m
+    FROM publications p WHERE p.account_id = ? AND p.platform = 'vk_video' AND p.status = 'published'`).get(account.id)?.m || 0;
+
+  if (platform === 'vk_video') {
+    const prog = VK_VIDEO_PROGRAM;
+    const rows = [
+      { key: 'followers', label: 'Подписчики канала', have: followers, need: prog.followers, unit: '', pct: pct(followers, prog.followers), etaDays: etaDays(prog.followers - followers, pace.perDay), done: followers >= prog.followers, hint: 'Клипы и вертикаль в программу не входят — подписчиков набираем горизонталью.' },
+      { key: 'minutes', label: 'Минуты просмотра (90 дней)', have: Math.round(watchMinutes), need: prog.watchMinutes, unit: 'мин', pct: pct(watchMinutes, prog.watchMinutes), etaDays: null, done: watchMinutes >= prog.watchMinutes, hint: `500 часов за 90 дней — это ${fmt(prog.watchMinutes)} минут. Считает VK, у нас — оценка по досмотру.` },
+      { key: 'long', label: 'Ролики от 3 минут', have: 0, need: prog.longVideos, unit: '', pct: 0, etaDays: null, done: false, hint: 'Минимум три горизонтальных ролика от 3 минут, один из них — свежий (180 дней).' },
+      { key: 'ai', label: 'Авторский видеоряд, а не ИИ-слайдшоу', have: 0, need: 1, unit: '', pct: 0, etaDays: null, done: false, hint: 'VK вправе не засчитывать видео, созданное с помощью ИИ: финальный монтаж, голос и правки — авторские.' },
+    ];
+    return {
+      platform: 'vk_video', followerCount: followers, pace, stage: 'building',
+      etaDays: rows[0].etaDays, etaDate: rows[0].etaDays != null ? new Date(Date.now() + rows[0].etaDays * DAY).toISOString().slice(0, 10) : null,
+      next: rows.find((r) => !r.done) || null, progress: rows,
+      revenueNote: 'Партнёрская программа VK Видео платит за горизонтальные ролики от минуты; ставка не публикуется — зависит от рекламы и темы.',
+      notes: prog.notes,
+    };
+  }
+
+  if (platform === 'rutube') {
+    const prog = RUTUBE_PROGRAM;
+    const rows = [
+      { key: 'views', label: 'Просмотры с 2021 года', have: stat.views, need: prog.views, unit: '', pct: pct(stat.views, prog.views), etaDays: null, done: stat.views >= prog.views, hint: 'Считаются все просмотры канала с 1 января 2021; зачётный просмотр — непрерывные 60+ секунд.' },
+      { key: 'videos', label: 'Видео с доступом «Для всех»', have: stat.posts, need: prog.videosForAll, unit: '', pct: pct(stat.posts, prog.videosForAll), etaDays: null, done: stat.posts >= prog.videosForAll, hint: 'Минимум два публичных видео; приватные и «по ссылке» не считаются.' },
+      { key: 'status', label: 'Статус самозанятого или ИП', have: 0, need: 1, unit: '', pct: 0, etaDays: null, done: false, hint: 'Физлицам монетизация недоступна: статус оформляется за пару минут в «Мой налог».' },
+      { key: 'unique', label: 'Уникальный видеоряд', have: 0, need: 1, unit: '', pct: 0, etaDays: null, done: false, hint: 'Тот же файл, опубликованный на другой площадке, для монетизации не засчитают.' },
+    ];
+    return {
+      platform: 'rutube', followerCount: followers, pace, stage: stat.views >= prog.views ? 'ready' : 'building',
+      etaDays: null, etaDate: null, next: rows.find((r) => !r.done) || null, progress: rows,
+      revenueNote: 'RUTUBE платит по охватам, ставка не публикуется; минимальная выплата 3000 ₽, заявку рассматривают до 30 дней.',
+      notes: prog.notes,
+    };
+  }
+
+  // Клипы и Telegram: доход не от площадки. Показываем не «порог», а воронку —
+  // сколько зрителей ушло дальше. Пустые проценты здесь были бы обманом.
+  return {
+    platform, followerCount: followers, pace, stage: 'funnel',
+    etaDays: null, etaDate: null, next: null,
+    progress: [
+      { key: 'reach', label: 'Просмотры (охват воронки)', have: stat.views, need: 0, unit: '', pct: 100, etaDays: null, done: true, hint: 'Просмотры не оплачиваются — они приводят зрителя в сообщество и на продукт.' },
+      { key: 'posts', label: 'Клипов вышло', have: stat.posts, need: 0, unit: '', pct: 100, etaDays: null, done: true, hint: 'Регулярность важнее количества: 1 клип в день лучше 20 за один вечер.' },
+    ],
+    revenueNote: info?.money || 'Прямого дохода с площадки нет: деньги приходят через продукт и переходы.',
+    notes: info?.warnings || [],
+  };
+}
+
 function needsMoreThanHalf({ rules, long, views90 }) {
   const hoursLeft = rules.adsBefore.watchHours - long.hours;
   const viewsLeft = rules.adsBefore.shortsViews - views90.views;
@@ -396,6 +466,13 @@ export function monetizationBoard({ projectId = null } = {}) {
       monetized: ready.length,
       youtube: rows.filter((r) => r.ladder?.platform === 'youtube').length,
       instagram: rows.filter((r) => r.ladder?.platform === 'instagram').length,
+      // РФ-срез: сколько каналов на площадках, которые реально платят в России
+      ru: {
+        vk_video: rows.filter((r) => r.account.platform === 'vk_video').length,
+        rutube: rows.filter((r) => r.account.platform === 'rutube').length,
+        vk_clips: rows.filter((r) => r.account.platform === 'vk_clips').length,
+        telegram: rows.filter((r) => r.account.platform === 'telegram').length,
+      },
       nearest: next ? { accountId: next.account.id, handle: next.account.handle, etaDays: next.ladder.etaDays, etaDate: next.ladder.etaDate } : null,
     },
   };
@@ -459,7 +536,15 @@ export function channelRevenue(account, ladder, { days = 30 } = {}) {
 }
 
 export function monetizationMeta() {
+  const settings = (() => { try { return getSettings(); } catch { return {}; } })();
   return {
+    // РФ-программы: пороги и оговорки, которые нельзя смягчать
+    ru: {
+      vk: VK_VIDEO_PROGRAM,
+      rutube: RUTUBE_PROGRAM,
+      taxStatus: settings.tax_status || 'person',
+      inPrograms: { vk: Number(settings.vk_program) === 1, rutube: Number(settings.rutube_program) === 1 },
+    },
     youtube: {
       ads: YPP.ads,
       ads2027: YPP.ads2027,

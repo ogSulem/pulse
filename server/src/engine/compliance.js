@@ -70,6 +70,70 @@ export const PLATFORM_RULES = {
       'Shorts-просмотры не идут в 4000 часов: у Partner Program отдельный порог по Shorts.',
     ],
   },
+  // ── РФ-площадки ──────────────────────────────────────────────────────────
+  vk_clips: {
+    label: 'VK Клипы',
+    captionMax: 2200,
+    titleMax: 100,
+    hashtagsRecommended: 4,
+    hashtagsMax: 15,
+    videoMaxSec: 180,
+    videoMaxBytes: 4 * 1024 * 1024 * 1024,
+    publishPer24h: 10,
+    apiCallsPerUser: 'ручная загрузка',
+    notes: [
+      'Клипы не монетизируются: просмотры дают охват, а деньги — VK Видео и продукт.',
+      'VK вправе не засчитывать видео, созданное с помощью ИИ: финальный монтаж должен быть авторским.',
+      'Ссылка в описании не кликабельна — ведём в сообщество и закреплённый комментарий.',
+    ],
+  },
+  vk_video: {
+    label: 'VK Видео',
+    captionMax: 5000,
+    titleMax: 100,
+    hashtagsRecommended: 5,
+    hashtagsMax: 15,
+    videoMaxSec: 43200,
+    videoMaxBytes: 32 * 1024 * 1024 * 1024,
+    publishPer24h: 10,
+    apiCallsPerUser: 'ручная загрузка',
+    notes: [
+      'В партнёрскую программу входят горизонтальные оригинальные ролики от 3 минут; вертикаль и клипы — нет.',
+      'Порог: 1000 подписчиков, 30 000 минут просмотра за 90 дней, 3 ролика от 3 минут и один свежий за 180 дней.',
+      'ИИ-видео VK может не засчитать: авторский сценарий, голос и монтаж обязательны.',
+    ],
+  },
+  rutube: {
+    label: 'RUTUBE',
+    captionMax: 5000,
+    titleMax: 100,
+    hashtagsRecommended: 4,
+    hashtagsMax: 15,
+    videoMaxSec: 10800,
+    videoMaxBytes: 16 * 1024 * 1024 * 1024,
+    publishPer24h: 10,
+    apiCallsPerUser: 'ручная загрузка',
+    notes: [
+      'Монетизация: 2 видео «Для всех» и 20 000 просмотров; только самозанятый, ИП или юрлицо.',
+      'Для выплат видеоряд должен быть уникальным — репост того же файла не засчитают.',
+      'Shorts пока не монетизируются: запуск анонсирован на H2 2026.',
+    ],
+  },
+  telegram: {
+    label: 'Telegram',
+    captionMax: 4096,
+    titleMax: 100,
+    hashtagsRecommended: 3,
+    hashtagsMax: 10,
+    videoMaxSec: 180,
+    videoMaxBytes: 2 * 1024 * 1024 * 1024,
+    publishPer24h: 20,
+    apiCallsPerUser: 'ручная публикация',
+    notes: [
+      'Просмотры не оплачиваются: канал нужен для удержания и трафика на продукт.',
+      'Короткое видео работает в паре с постом: ролик цепляет, текст объясняет.',
+    ],
+  },
   tiktok: {
     label: 'TikTok',
     captionMax: 2200,
@@ -109,10 +173,10 @@ export function checkCompliance({ title = '', description = '', scenes = [], pla
   }
   // у YouTube лимит описания в байтах, а не символах: кириллица весит два
   if (rules.captionMaxBytes && Buffer.byteLength(caption, 'utf8') > rules.captionMaxBytes) {
-    findings.push({ id: 'caption-bytes', severity: 'block', reason: `Описание YouTube больше 5000 байт (${Buffer.byteLength(caption, 'utf8')})`, match: 'utf8' });
+    findings.push({ id: 'caption-bytes', severity: 'block', reason: `Описание ${rules.label} больше ${rules.captionMaxBytes} байт (${Buffer.byteLength(caption, 'utf8')})`, match: 'utf8' });
   }
   if (rules.titleMax && String(title || '').length > rules.titleMax) {
-    findings.push({ id: 'title-length', severity: 'block', reason: `Заголовок YouTube длиннее ${rules.titleMax} символов`, match: String(String(title || '').length) });
+    findings.push({ id: 'title-length', severity: 'block', reason: `Заголовок длиннее ${rules.titleMax} символов (${rules.label})`, match: String(String(title || '').length) });
   }
   if ((hashtags || []).length > rules.hashtagsMax) {
     findings.push({ id: 'hashtags-count', severity: 'warn', reason: `Слишком много хештегов: рекомендуем ${rules.hashtagsRecommended}–${rules.hashtagsMax}`, match: String((hashtags || []).length) });

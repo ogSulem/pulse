@@ -28,7 +28,12 @@ const hash = (s) => crypto.createHash('sha1').update(String(s)).digest('hex').sl
  * и намеренно НЕ содержит текст сцены: иначе каждая серия генерирует 95
  * уникальных картинок и рендер превращается в часы ожидания.
  */
-export function imagePromptFor({ frame = {}, look = '', palette = '', variant = 0 } = {}) {
+/**
+ * mood — ключ палитры. Раньше здесь жили только ash/ink/ember/moss/rust/ice,
+ * а библия серии ставила noir/cold/dusk — и настроение молча терялось.
+ * Теперь неизвестный ключ даёт нейтральный свет, а не пустоту.
+ */
+export function imagePromptFor({ frame = {}, look = '', palette = '', variant = 0, style = 'photo' } = {}) {
   const scenery = frame.sceneryRu || frame.scenery || 'пустая улица';
   const shot = frame.shotRu || frame.shot || 'общий план';
   const mood = {
@@ -38,8 +43,18 @@ export function imagePromptFor({ frame = {}, look = '', palette = '', variant = 
     moss: 'зелёный сырой свет, туман в низине',
     rust: 'рыжая пыль, закат сквозь дымку',
     ice: 'ледяной свет, морозная дымка',
+    amber: 'тёплый медовый свет, чистые цвета, мягкие тени',
+    violet: 'лиловый свет, контрастные тени, вечернее небо',
+    dusk: 'сумеречный свет, мягкая дымка, тёплые акценты',
+    noir: 'ночной синий свет, жёсткие тени, мокрый асфальт',
+    cold: 'холодный стальной свет, голубые тени',
   }[palette] || 'естественный свет, холодные тени';
-  const variantNote = ['', 'человек в кадре со спины', 'крупная деталь на переднем плане', 'далёкий силуэт'][variant % 4];
+  // В мультстилях «человек со спины» и «силуэт» работают хуже, чем выразительное
+  // лицо и понятная мизансцена: детей цепляет персонаж, а не атмосфера.
+  const animated = style && style !== 'photo';
+  const variantNote = (animated
+    ? ['персонаж в центре кадра, выразительная поза', 'крупное лицо персонажа, эмоция', 'деталь предмета на переднем плане', 'персонаж и место действия']
+    : ['', 'человек в кадре со спины', 'крупная деталь на переднем плане', 'далёкий силуэт'])[variant % 4];
   return [scenery, shot, mood, variantNote, look].filter(Boolean).join(', ');
 }
 
@@ -79,17 +94,18 @@ export function framesStatus() {
  * Кадр по описанию. Возвращает путь к png нужного размера или null.
  * Никогда не бросает: рендер серии важнее картинки.
  */
-export async function neuralFrame({ prompt, width, height, seed = 1, timeoutMs = 120000 } = {}) {
+export async function neuralFrame({ prompt, width, height, seed = 1, timeoutMs = 120000, style = 'photo' } = {}) {
   if (!image.enabled() || !sharp) return { ok: false, reason: 'disabled' };
   const provider = image.current();
-  const key = hash(`${provider}|${prompt}|${width}x${height}|${seed}`);
+  // стиль в ключе: иначе мультик получил бы закэшированный фотореалистичный кадр
+  const key = hash(`${provider}|${style}|${prompt}|${width}x${height}|${seed}`);
   const out = path.join(FRAME_DIR, `${key}.jpg`);
   if (fs.existsSync(out) && fs.statSync(out).size > 4096) return { ok: true, path: out, cached: true, provider };
 
   try {
     await throttle(image.minGapSec());
     const result = await Promise.race([
-      image.generate({ prompt, width, height, seed }),
+      image.generate({ prompt, width, height, seed, style }),
       new Promise((_, reject) => setTimeout(() => reject(new Error('таймаут генерации кадра')), timeoutMs)),
     ]);
     // единый формат: иначе ffmpeg откажется склеивать разные размеры
@@ -112,7 +128,7 @@ export async function neuralFrame({ prompt, width, height, seed = 1, timeoutMs =
  */
 export async function framesForEpisode({
   scenes = [], look = '', palette = '', seed = '', maxFrames = 60, width = 1920, height = 1080,
-  variants = 2, onProgress = null,
+  variants = 2, onProgress = null, style = 'photo',
 } = {}) {
   const allowed = image.enabled();
   if (!allowed) return { ok: false, reason: 'disabled', files: new Map(), generated: 0, cached: 0 };
@@ -121,7 +137,7 @@ export async function framesForEpisode({
   const keys = scenes.map((sc, i) => {
     const frame = sc.frame || sc;
     const variant = variants > 1 ? i % variants : 0;
-    const prompt = imagePromptFor({ frame, look, palette, variant });
+    const prompt = imagePromptFor({ frame, look, palette, variant, style });
     const promptKey = hash(`${prompt}|${variant}`);
     if (!unique.has(promptKey) && unique.size < maxFrames) {
       unique.set(promptKey, { prompt, seed: Math.abs(Number.parseInt(hash(`${seed}-${promptKey}`).slice(0, 6), 16)) });
@@ -134,7 +150,7 @@ export async function framesForEpisode({
   let cached = 0;
   let index = 0;
   for (const [key, job] of unique) {
-    const res = await neuralFrame({ prompt: job.prompt, width, height, seed: job.seed });
+    const res = await neuralFrame({ prompt: job.prompt, width, height, seed: job.seed, style });
     files.set(key, res.ok ? res.path : null);
     if (res.ok) { if (res.cached) cached += 1; else generated += 1; }
     index += 1;
